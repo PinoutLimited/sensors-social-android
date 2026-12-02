@@ -77,6 +77,24 @@ public class AlertsPlugin extends Plugin {
         call.resolve();
     }
 
+    /** Who installed the app: "com.android.vending" for Google Play, null for a GitHub APK. */
+    @PluginMethod
+    public void installer(PluginCall call) {
+        android.content.pm.PackageManager pm = getContext().getPackageManager();
+        String pkg = getContext().getPackageName();
+        String src = null;
+        try {
+            src = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                ? pm.getInstallSourceInfo(pkg).getInstallingPackageName()
+                : pm.getInstallerPackageName(pkg);
+        } catch (Exception e) {
+            // unknown installer: treat as a sideloaded APK
+        }
+        JSObject ret = new JSObject();
+        ret.put("installer", src);
+        call.resolve(ret);
+    }
+
     @PluginMethod
     public void permission(PluginCall call) {
         JSObject ret = new JSObject();

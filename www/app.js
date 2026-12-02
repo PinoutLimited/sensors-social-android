@@ -275,6 +275,9 @@ async function latestRelease() {
 }
 /** A card above the footer when a newer release is out; offline or rate-limited, nothing shows. */
 async function showUpdate(installed) {
+  const Alerts = window.Capacitor?.Plugins?.Alerts;
+  const src = await Alerts?.installer?.().catch(() => null);
+  if (src?.installer === "com.android.vending") return; // Google Play updates the app itself
   let up;
   try { up = newerRelease(installed, await latestRelease()); } catch { return; }
   const el = $("#upd");

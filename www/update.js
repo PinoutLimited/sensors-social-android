@@ -1,5 +1,5 @@
-/* "A new version is out": the app is installed from GitHub releases, so nothing else tells people
- * about updates. Pure functions here (npm test); app.js fetches and draws. */
+/* "A new version is out": for the GitHub APK only (app.js skips it when Google Play installed the app),
+ * since nothing else tells those users about updates. Pure functions here (npm test); app.js fetches and draws. */
 const VERSION_RE = /^v?(\d+(?:\.\d+)*)(?:-([0-9A-Za-z.-]+))?$/;
 
 /** -1, 0 or 1. Semver-style: numeric parts as numbers, a pre-release below its release. */

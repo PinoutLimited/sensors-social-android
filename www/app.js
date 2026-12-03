@@ -127,7 +127,8 @@ async function rows(id, period = "24h") {
   if (c && now() - c.t < 300) return c.rows;
   const e = now();
   let r = await getJSON(`api/v2/sensor/${id}/${e - PERIODS[period]}/${e}`);
-  r = (Array.isArray(r) ? r : []).filter((x) => x && x.data).sort((a, b) => a.timestamp - b.timestamp);
+  r = (Array.isArray(r) ? r : []).filter((x) => x && x.data).map((x) => ({ ...x, data: normalizeData(x.data) }))
+    .sort((a, b) => a.timestamp - b.timestamp);
   seriesCache.set(key, { t: e, rows: r });
   return r;
 }
@@ -378,7 +379,9 @@ function parseInput(raw) {
   } catch {}
   // Wallet QR (substrate:<address>:<genesis>) or any text carrying one address.
   const m = s.match(SS58_IN_TEXT);
-  return { id: m ? m[1] : s, kind: null };
+  if (m) return { id: m[1], kind: null };
+  // Older sensors report under a 64-hex id; the map's sensor page shows it as is.
+  return { id: hexIdOf(s) || s, kind: null };
 }
 async function detect(id) {
   const list = await markers();
@@ -448,7 +451,7 @@ async function suggest(text) {
 }
 async function addFromText(text) {
   const { id, kind } = parseInput(text);
-  if (!SS58.test(id)) {
+  if (!isSensorId(id)) {
     setMsg("Looking it up…");
     let hit = null;
     try { hit = await findByName(text); } catch (e) { setMsg("Could not reach RoSeMAN: " + e.message, "err"); return; }
@@ -902,28 +905,22 @@ async function renderParam(id, key, tok) {
       const range = s.max === null ? `above ${conv(lo)}` : lo === null ? `up to ${conv(s.max)}` : `${conv(lo)}–${conv(s.max)}`;
       return `<div><i style="background:${s.color}"></i><span>${esc(s.label)}</span><small>${esc(range)}</small></div>`;
     }).join("");
-    const vals = pts.map((x) => x[1]);
-    const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
-    $("#stats").innerHTML = [["Lowest", Math.min(...vals)], ["Average", avg], ["Highest", Math.max(...vals)]]
+    const span = PERIODS[period], end = now();
+    const series = bucketize(pts, end - span, span, chartBuckets(span));
+    const st = lineStats(series);
+    $("#stats").innerHTML = [["Lowest", st.lo], ["Average", st.avg], ["Highest", st.hi]]
       .map(([n, v]) => `<div class="card"><small>${n}</small><span class="num">${fmt(key, v)}</span></div>`).join("");
-    drawChart($("#chart"), $("#read"), pts, key, PERIODS[period]);
+    drawChart($("#chart"), $("#read"), series, key, span, end);
   } catch (e) {
     if (tok === renderToken) $("#chart").innerHTML = `<p class="loading">Could not reach RoSeMAN: ${esc(e.message)}</p>`;
   }
 }
 
-/** SVG line chart, averaged into buckets; touch or drag to read a value. */
-function drawChart(box, readout, pts, key, span) {
+const chartBuckets = (span) => (span <= 86400 ? 48 : span <= 7 * 86400 ? 168 : 180);
+/** SVG line chart of bucket averages (bucketize in measure.js); touch or drag to read a value. */
+function drawChart(box, readout, series, key, span, end) {
   const W = 340, H = 190, L = 30, R = 6, T = 10, B = 22;
-  const end = now(), start = end - span;
-  const N = span <= 86400 ? 48 : span <= 7 * 86400 ? 168 : 180;
-  const step = span / N;
-  const buckets = Array.from({ length: N }, () => [0, 0]);
-  for (const [t, v] of pts) {
-    const i = Math.min(N - 1, Math.floor((t - start) / step));
-    if (i >= 0) { buckets[i][0] += v; buckets[i][1]++; }
-  }
-  const series = buckets.map(([s, n], i) => (n ? [start + (i + 0.5) * step, s / n] : null));
+  const start = end - span, step = span / series.length;
   const vals = series.filter(Boolean).map((x) => x[1]);
   const p = PARAMS[key] || {};
   let lo = Math.min(...vals), hi = Math.max(...vals);

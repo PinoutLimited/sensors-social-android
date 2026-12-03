@@ -24,7 +24,7 @@ const openSite = (url) => {
 const SAVED_KEY = "ss.saved.v1";
 const ALERTS_KEY = "ss.alerts.v1";
 const SETUP_KEY = "ss.setup.v1";
-const SS58 = /^[1-9A-HJ-NP-Za-km-z]{46,48}$/;
+// SS58 (a Robonomics address) comes from measure.js, loaded before this file.
 const SS58_IN_TEXT = /(?:^|[^1-9A-HJ-NP-Za-km-z])([1-9A-HJ-NP-Za-km-z]{46,48})(?![1-9A-HJ-NP-Za-km-z])/;
 const LABELS_KEY = "ss.labels.v1";
 const SUPPORT = "https://cyberpunks.shop/en/support";
@@ -127,7 +127,8 @@ async function rows(id, period = "24h") {
   if (c && now() - c.t < 300) return c.rows;
   const e = now();
   let r = await getJSON(`api/v2/sensor/${id}/${e - PERIODS[period]}/${e}`);
-  r = (Array.isArray(r) ? r : []).filter((x) => x && x.data).sort((a, b) => a.timestamp - b.timestamp);
+  r = (Array.isArray(r) ? r : []).filter((x) => x && x.data).map((x) => ({ ...x, data: normalizeData(x.data) }))
+    .sort((a, b) => a.timestamp - b.timestamp);
   seriesCache.set(key, { t: e, rows: r });
   return r;
 }
@@ -378,7 +379,9 @@ function parseInput(raw) {
   } catch {}
   // Wallet QR (substrate:<address>:<genesis>) or any text carrying one address.
   const m = s.match(SS58_IN_TEXT);
-  return { id: m ? m[1] : s, kind: null };
+  if (m) return { id: m[1], kind: null };
+  // Older sensors report under a 64-hex id; the map's sensor page shows it as is.
+  return { id: hexIdOf(s) || s, kind: null };
 }
 async function detect(id) {
   const list = await markers();
@@ -448,7 +451,7 @@ async function suggest(text) {
 }
 async function addFromText(text) {
   const { id, kind } = parseInput(text);
-  if (!SS58.test(id)) {
+  if (!isSensorId(id)) {
     setMsg("Looking it up…");
     let hit = null;
     try { hit = await findByName(text); } catch (e) { setMsg("Could not reach RoSeMAN: " + e.message, "err"); return; }
@@ -902,28 +905,22 @@ async function renderParam(id, key, tok) {
       const range = s.max === null ? `above ${conv(lo)}` : lo === null ? `up to ${conv(s.max)}` : `${conv(lo)}–${conv(s.max)}`;
       return `<div><i style="background:${s.color}"></i><span>${esc(s.label)}</span><small>${esc(range)}</small></div>`;
     }).join("");
-    const vals = pts.map((x) => x[1]);
-    const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
-    $("#stats").innerHTML = [["Lowest", Math.min(...vals)], ["Average", avg], ["Highest", Math.max(...vals)]]
+    const span = PERIODS[period], end = now();
+    const series = bucketize(pts, end - span, span, chartBuckets(span));
+    const st = lineStats(series);
+    $("#stats").innerHTML = [["Lowest", st.lo], ["Average", st.avg], ["Highest", st.hi]]
       .map(([n, v]) => `<div class="card"><small>${n}</small><span class="num">${fmt(key, v)}</span></div>`).join("");
-    drawChart($("#chart"), $("#read"), pts, key, PERIODS[period]);
+    drawChart($("#chart"), $("#read"), series, key, span, end);
   } catch (e) {
     if (tok === renderToken) $("#chart").innerHTML = `<p class="loading">Could not reach RoSeMAN: ${esc(e.message)}</p>`;
   }
 }
 
-/** SVG line chart, averaged into buckets; touch or drag to read a value. */
-function drawChart(box, readout, pts, key, span) {
+const chartBuckets = (span) => (span <= 86400 ? 48 : span <= 7 * 86400 ? 168 : 180);
+/** SVG line chart of bucket averages (bucketize in measure.js); touch or drag to read a value. */
+function drawChart(box, readout, series, key, span, end) {
   const W = 340, H = 190, L = 30, R = 6, T = 10, B = 22;
-  const end = now(), start = end - span;
-  const N = span <= 86400 ? 48 : span <= 7 * 86400 ? 168 : 180;
-  const step = span / N;
-  const buckets = Array.from({ length: N }, () => [0, 0]);
-  for (const [t, v] of pts) {
-    const i = Math.min(N - 1, Math.floor((t - start) / step));
-    if (i >= 0) { buckets[i][0] += v; buckets[i][1]++; }
-  }
-  const series = buckets.map(([s, n], i) => (n ? [start + (i + 0.5) * step, s / n] : null));
+  const start = end - span, step = span / series.length;
   const vals = series.filter(Boolean).map((x) => x[1]);
   const p = PARAMS[key] || {};
   let lo = Math.min(...vals), hi = Math.max(...vals);
@@ -976,7 +973,8 @@ function drawChart(box, readout, pts, key, span) {
   const tl = (t) => span <= 86400
     ? new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
     : new Date(t * 1000).toLocaleDateString([], span <= 7 * 86400 ? { weekday: "short" } : { day: "numeric", month: "short" });
-  const dec = Math.abs(hi - lo) < 10 ? 1 : 0;
+  // A decimal only on narrow ranges of small numbers: "1010.8" does not fit left of the chart.
+  const dec = Math.abs(hi - lo) < 10 && Math.max(Math.abs(lo), Math.abs(hi)) < 1000 ? 1 : 0;
 
   box.innerHTML = `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(labelOf(key))} chart">
     ${yt.map((v) => `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"${v === lo ? "" : ' stroke-dasharray="2 4"'}/><text class="axis" x="${L - 4}" y="${y(v) + 3}" text-anchor="end">${v.toFixed(dec)}</text>`).join("")}

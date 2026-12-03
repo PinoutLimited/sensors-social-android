@@ -24,7 +24,7 @@ const openSite = (url) => {
 const SAVED_KEY = "ss.saved.v1";
 const ALERTS_KEY = "ss.alerts.v1";
 const SETUP_KEY = "ss.setup.v1";
-const SS58 = /^[1-9A-HJ-NP-Za-km-z]{46,48}$/;
+// SS58 (a Robonomics address) comes from measure.js, loaded before this file.
 const SS58_IN_TEXT = /(?:^|[^1-9A-HJ-NP-Za-km-z])([1-9A-HJ-NP-Za-km-z]{46,48})(?![1-9A-HJ-NP-Za-km-z])/;
 const LABELS_KEY = "ss.labels.v1";
 const SUPPORT = "https://cyberpunks.shop/en/support";

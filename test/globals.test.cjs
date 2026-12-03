@@ -8,7 +8,7 @@ const path = require("node:path");
 test("no top-level name is declared in two of the page's scripts", () => {
   const www = path.join(__dirname, "..", "www");
   const html = fs.readFileSync(path.join(www, "index.html"), "utf8");
-  const files = [...html.matchAll(/<script src="([^"]+)"><\/script>/g)].map((m) => m[1]);
+  const files = [...html.matchAll(/<script\b[^>]*\bsrc="([^"]+)"/g)].map((m) => m[1]);
   assert.ok(files.includes("measure.js") && files.includes("app.js"));
   const names = (src) => [...src.matchAll(/^(?:const|let|class|function|async function) ([A-Za-z_$][\w$]*)/gm)].map((m) => m[1]);
   const seen = new Map();

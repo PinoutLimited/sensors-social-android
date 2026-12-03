@@ -973,7 +973,8 @@ function drawChart(box, readout, series, key, span, end) {
   const tl = (t) => span <= 86400
     ? new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
     : new Date(t * 1000).toLocaleDateString([], span <= 7 * 86400 ? { weekday: "short" } : { day: "numeric", month: "short" });
-  const dec = Math.abs(hi - lo) < 10 ? 1 : 0;
+  // A decimal only on narrow ranges of small numbers: "1010.8" does not fit left of the chart.
+  const dec = Math.abs(hi - lo) < 10 && Math.max(Math.abs(lo), Math.abs(hi)) < 1000 ? 1 : 0;
 
   box.innerHTML = `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(labelOf(key))} chart">
     ${yt.map((v) => `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"${v === lo ? "" : ' stroke-dasharray="2 4"'}/><text class="axis" x="${L - 4}" y="${y(v) + 3}" text-anchor="end">${v.toFixed(dec)}</text>`).join("")}

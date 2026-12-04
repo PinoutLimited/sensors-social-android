@@ -190,11 +190,11 @@ svg.chart .knob { fill: var(--surface); stroke: var(--blue); stroke-width: 2; }
 .field { display: flex; gap: 8px; }
 .field input {
   flex: 1; min-width: 0; height: 52px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg);
-  color: var(--text); padding: 0 14px; font-size: 15px; font-weight: 500;
+  color: var(--text); padding: 0 14px; font-size: 16px; font-weight: 500; /* below 16px iOS zooms the page on focus */
 }
 textarea {
   width: 100%; height: 104px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg); color: var(--text);
-  padding: 12px 14px; resize: none; font: 500 14px/1.4 "Roboto Flex", sans-serif;
+  padding: 12px 14px; resize: none; font: 500 16px/1.4 "Roboto Flex", sans-serif;
 }
 label.lbl { display: block; font-size: 13px; font-weight: 500; color: var(--muted); margin-bottom: 8px; }
 .illu { height: 240px; display: flex; align-items: center; justify-content: center; margin-bottom: 22px; }

@@ -233,6 +233,9 @@ function setMsg(t, kind = "") { const m = $("#msg"); if (m) { m.textContent = t;
 
 /* ---------- footer ---------- */
 const REPO = "https://github.com/PinoutLimited/sensors-social-android";
+/** "ios" in the iPhone app, "android" in the Android one; the same www/ ships in both. */
+const IOS = window.Capacitor?.getPlatform?.() === "ios";
+const OS = IOS ? "iOS" : "Android";
 const ODBL = "https://opendatacommons.org/licenses/odbl/1-0/";
 /** Home screen footer: where to go next, what is open, which version this is. */
 function appFooter() {
@@ -244,7 +247,7 @@ function appFooter() {
     </nav>
     <p>Open source, AGPL-3.0 · <a href="${REPO}">Source code on GitHub</a></p>
     <p>Sensor data © sensors.social contributors, <a href="${ODBL}">ODbL 1.0</a> · Secured by Polkadot</p>
-    <p><a id="ver" href="${REPO}/releases">sensors.social for Android</a> · Pinout Limited</p>
+    <p><a id="ver" href="${REPO}/releases">sensors.social for ${OS}</a> · Pinout Limited</p>
   </footer>`;
 }
 /** sensors.social links open in the Custom Tab like the map; the version comes from the installed app. */
@@ -256,7 +259,7 @@ function wireFooter() {
   App?.getInfo?.().then((info) => {
     const v = $("#ver");
     if (!v || !info?.version) return;
-    v.textContent = `sensors.social for Android ${info.version}`;
+    v.textContent = `sensors.social for ${OS} ${info.version}`;
     v.href = `${REPO}/releases/tag/v${info.version}`;
     showUpdate(info.version);
   }).catch(() => {});
@@ -278,7 +281,7 @@ async function latestRelease() {
 async function showUpdate(installed) {
   const Alerts = window.Capacitor?.Plugins?.Alerts;
   const src = await Alerts?.installer?.().catch(() => null);
-  if (src?.installer === "com.android.vending") return; // Google Play updates the app itself
+  if (IOS || src?.installer === "com.android.vending") return; // the store updates the app itself
   let up;
   try { up = newerRelease(installed, await latestRelease()); } catch { return; }
   const el = $("#upd");
@@ -501,7 +504,7 @@ function renderAdd() {
  * — so they scan with the app's own camera and the ML Kit model bundled in the APK. */
 async function scanQR() {
   const BS = window.Capacitor?.Plugins?.BarcodeScanner;
-  if (!BS) { setMsg("QR scanning works in the Android app only.", "err"); return; }
+  if (!BS) { setMsg("QR scanning works in the phone app only.", "err"); return; }
   let google = false;
   try { google = (await BS.isGoogleBarcodeScannerModuleAvailable()).available; }
   catch { return addFromScan(await scanWithCamera(BS)); }
@@ -629,6 +632,8 @@ function renderSetup(step) {
       <div class="foot"><button class="btn" id="wifi">Open Wi-Fi settings</button><button class="btn secondary" id="next">I’m connected</button></div>`;
     $("#back").onclick = () => back("#/setup/1");
     $("#cp").onclick = (e) => copy("123456789", e.currentTarget);
+    // iOS has no public link to its Wi-Fi screen: the user opens Settings → Wi-Fi themselves.
+    if (IOS) $("#wifi").hidden = true;
     $("#wifi").onclick = async () => {
       const A = window.Capacitor?.Plugins?.Alerts;
       if (A?.openWifiSettings) await A.openWifiSettings().catch(() => {});
@@ -1011,7 +1016,7 @@ async function setAlert(id, on) {
     const A = Alerts();
     if (A) {
       const { granted } = await A.requestNotifications();
-      if (!granted) { setMsg("Notifications are off for this app — turn them on in Android settings to get alerts.", "err"); return; }
+      if (!granted) { setMsg(`Notifications are off for this app — turn them on in ${OS} settings to get alerts.`, "err"); return; }
     }
     a[id] = true;
   } else {
@@ -1049,7 +1054,7 @@ async function syncAlerts() {
 }
 async function testNotification() {
   const A = Alerts();
-  if (!A) { setMsg("Notifications work in the Android app only.", "err"); return; }
+  if (!A) { setMsg("Notifications work in the phone app only.", "err"); return; }
   try {
     await syncAlerts();
     const { sent } = await A.checkNow({ test: true });

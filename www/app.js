@@ -3,6 +3,7 @@
  * styled by the Brand Family System (Pinout Limited).
  *   #/              my sensors: one card per device, key reading, status, three small readings
  *   #/add           add a sensor: set up a new Altruist / scan a QR / paste an address
+ *   #/add/list      add a sensor: pick it from every sensor on the map, by country and city
  *   #/setup/1..5    Altruist setup: power → sensor Wi-Fi → home Wi-Fi → map → done
  *                   (steps from the Altruist AI guide v1.13, section 10)
  *   #/s/<id>        one device: hero reading with a threshold scale, a tile per parameter
@@ -79,6 +80,7 @@ const ICON = {
   bell: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>',
   plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
   device: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="3"/><circle cx="12" cy="10" r="3"/><path d="M9 17h6"/></svg>',
+  list: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="18" r="1"/></svg>',
   qr: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3 7V4a1 1 0 0 1 1-1h3M17 3h3a1 1 0 0 1 1 1v3M21 17v3a1 1 0 0 1-1 1h-3M7 21H4a1 1 0 0 1-1-1v-3M7 12h10"/></svg>',
   chev: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>',
   tick: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>',
@@ -213,7 +215,7 @@ window.addEventListener("popstate", render);
 function route() {
   const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean).map(decodeURIComponent);
   if (parts[0] === "s" && parts[1]) return { view: parts[2] ? "param" : "device", id: parts[1], key: parts[2] };
-  if (parts[0] === "add") return { view: "add" };
+  if (parts[0] === "add") return { view: parts[1] === "list" ? "browse" : "add" };
   if (parts[0] === "setup") return { view: "setup", step: Math.min(5, Math.max(1, parseInt(parts[1] || "1", 10))) };
   return { view: "home" };
 }
@@ -225,6 +227,7 @@ function render() {
   if (r.view === "device") return renderDevice(r.id, tok);
   if (r.view === "param") return renderParam(r.id, r.key, tok);
   if (r.view === "add") return renderAdd(tok);
+  if (r.view === "browse") return renderBrowse(tok);
   if (r.view === "setup") return renderSetup(r.step, tok);
   return renderHome(tok);
 }
@@ -474,6 +477,82 @@ async function addFromText(text) {
   }
 }
 
+/* ---------- add a sensor: choose from the map ---------- */
+/** Every sensor that reported in the last 24 h, with its city and country (reverse-geocoded by
+ * RoSeMAN) and its first reading ever, so the list can say how long it has been on the map. */
+let directoryCache = null;
+async function directory() {
+  if (directoryCache && now() - directoryCache.t < 300) return directoryCache.list;
+  const e = now();
+  const list = await getJSON(`api/v2/sensor/directory/${e - 86400}/${e}`);
+  directoryCache = { t: e, list: Array.isArray(list) ? list : [] };
+  return directoryCache.list;
+}
+/** Same rule as typeOf, from the directory row: no owner → DIY, then device_model, else Urban. */
+function rowType(r) {
+  if (!String(r.owner || "").trim()) return "diy";
+  const m = String(r.device_model || "").toLowerCase();
+  return TYPE_TITLE[m] ? m : "urban";
+}
+/** "on the map for 3 days", "… 5 months", "… 2 years". */
+function onMapFor(first) {
+  const d = Math.floor((now() - first) / 86400);
+  if (d < 1) return "new on the map today";
+  if (d < 60) return `on the map for ${d} day${d > 1 ? "s" : ""}`;
+  if (d < 730) return `on the map for ${Math.round(d / 30.4)} months`;
+  return `on the map for ${Math.floor(d / 365)} years`;
+}
+const UNKNOWN_PLACE = "Location unknown";
+function renderBrowse(tok) {
+  app.innerHTML = `
+    <div class="bar">${barBack()}</div>
+    <h1>Choose from the map</h1>
+    <p class="lead">Sensors that sent readings in the last 24 hours. Tap one to follow it.</p>
+    <div class="field" style="margin-top:18px"><input id="bq" type="search" placeholder="Name, city or country" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Filter sensors"></div>
+    <div id="dir" class="dir" aria-live="polite"><p class="empty">Loading the sensors…</p></div>
+    <p class="msg" id="msg"></p>`;
+  $("#back").onclick = () => back("#/add");
+  directory().then((list) => {
+    if (tok !== renderToken) return;
+    const mine = new Set(saved().map((x) => x.id));
+    const rows = list.map((r) => ({
+      ...r, name: sensorName(r.sensor_id), type: rowType(r),
+      place: r.country || UNKNOWN_PLACE, city: r.city || r.state || "",
+    }));
+    const draw = () => {
+      const q = $("#bq").value.trim().toLowerCase();
+      const hit = (r) => !q || [r.name, r.city, r.place, TYPE_TITLE[r.type]].some((v) => v.toLowerCase().includes(q));
+      const groups = new Map();
+      for (const r of rows.filter(hit)) {
+        if (!groups.has(r.place)) groups.set(r.place, []);
+        groups.get(r.place).push(r);
+      }
+      // biggest countries first, "location unknown" last; inside a country by city, then name
+      const order = [...groups.keys()].sort((a, b) => (a === UNKNOWN_PLACE) - (b === UNKNOWN_PLACE)
+        || groups.get(b).length - groups.get(a).length || a.localeCompare(b));
+      const box = $("#dir");
+      if (!order.length) { box.innerHTML = `<p class="empty">Nothing matches “${esc(q)}”.</p>`; return; }
+      box.innerHTML = order.map((place) => {
+        const items = groups.get(place).sort((a, b) => a.city.localeCompare(b.city) || a.name.localeCompare(b.name));
+        return `<section class="dir-group"><h2 class="dir-head">${esc(place)} <span>${items.length}</span></h2>${items.map((r) => `
+          <button type="button" class="dir-item" data-id="${esc(r.sensor_id)}"${mine.has(r.sensor_id) ? ' aria-describedby="dir-added"' : ""}>
+            <img class="type-ic" src="img/type-${r.type}.webp" alt="">
+            <span class="tx"><b>${esc(r.name)}</b><small>${esc([TYPE_TITLE[r.type], r.city].filter(Boolean).join(" · "))}</small>
+              <small>${esc([r.first_seen ? onMapFor(r.first_seen) : "", "updated " + ago(r.timestamp)].filter(Boolean).join(" · "))}</small></span>
+            ${mine.has(r.sensor_id) ? `<span class="tag">Added</span>` : ICON.chev}
+          </button>`).join("")}</section>`;
+      }).join("") + `<span id="dir-added" hidden>already in your sensors</span>`;
+      box.querySelectorAll(".dir-item").forEach((b) => (b.onclick = () => addItem(b.dataset.id, "sensor")));
+    };
+    $("#bq").oninput = draw;
+    draw();
+  }).catch((e) => {
+    if (tok !== renderToken) return;
+    $("#dir").innerHTML = "";
+    setMsg("Could not reach RoSeMAN: " + e.message, "err");
+  });
+}
+
 /* ---------- add a sensor ---------- */
 function renderAdd() {
   app.innerHTML = `
@@ -483,6 +562,7 @@ function renderAdd() {
     <div style="margin-top:22px">
       <button class="card option primary" id="new"><span class="ic">${ICON.device}</span><span class="tx"><b>Set up a new Altruist</b><small>Wi-Fi and a place on the map · about 5 min</small></span>${ICON.chev}</button>
       <button class="card option" id="scan"><span class="ic">${ICON.qr}</span><span class="tx"><b>Scan a QR code</b><small>From a sensor page on sensors.social</small></span></button>
+      <button class="card option" id="browse"><span class="ic">${ICON.list}</span><span class="tx"><b>Choose from the map</b><small>Every sensor online now, by country and city</small></span>${ICON.chev}</button>
       <form class="card" id="f" autocomplete="off">
         <label for="q" style="display:block;font-size:17px;font-weight:600">Name or address</label>
         <p class="muted" style="margin:2px 0 10px;font-size:13px">Sensor or owner as on the map, e.g. Auburn Horseradish — or paste an address</p>
@@ -494,6 +574,7 @@ function renderAdd() {
   $("#back").onclick = () => back("#/");
   $("#new").onclick = () => { saveJSON(SETUP_KEY, {}); nav("#/setup/1"); };
   $("#scan").onclick = scanQR;
+  $("#browse").onclick = () => nav("#/add/list");
   $("#f").onsubmit = (e) => { e.preventDefault(); addFromText($("#q").value); };
   $("#q").oninput = () => suggest($("#q").value);
   markers().catch(() => {}); // warm up: the first suggestion should not wait for the network

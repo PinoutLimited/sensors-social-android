@@ -323,3 +323,15 @@ html.scanning #app, html.scanning body::before { visibility: hidden; }
   border: 0; border-top: 1px solid var(--line); background: none; color: var(--text); text-align: left; font-size: 16px;
 }
 .sugg-item small { color: var(--muted); font-size: 13px; flex-shrink: 0; }
+
+/* "Choose from the map": sensors grouped by country */
+.dir { margin-top: 14px; }
+.dir-group { margin-bottom: 18px; }
+.dir-head { font-size: 13px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .05em; margin: 14px 0 6px; }
+.dir-head span { font-weight: 400; }
+.dir-item { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; padding: 12px 4px; background: none; border: 0; border-bottom: 1px solid var(--line); color: var(--text); font: inherit; cursor: pointer; }
+.dir-item .type-ic { width: 36px; height: 36px; flex-shrink: 0; }
+.dir-item .tx { flex: 1; min-width: 0; }
+.dir-item b { display: block; font-weight: 600; font-size: 16px; }
+.dir-item small { display: block; font-size: 13px; color: var(--muted); margin-top: 2px; }
+.dir-item svg { color: var(--muted); flex-shrink: 0; }

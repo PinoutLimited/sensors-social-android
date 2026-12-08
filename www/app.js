@@ -503,6 +503,45 @@ function onMapFor(first) {
   return `on the map for ${Math.floor(d / 365)} years`;
 }
 const UNKNOWN_PLACE = "Location unknown";
+/* The list shows the sensors of the Global region. Every other region is a set of countries with a coarse outline
+ * (lng, lat, accurate to tens of km at the borders); a row without a geocoded country is placed by its marker's
+ * coordinates. Sensors of other regions keep working, stay on the map and in the open data, and can still be added by
+ * name, address or QR code. */
+const OTHER_REGIONS = [{
+  countries: ["Russia", "Belarus"],
+  outlines: [
+    [[28.0, 69.8], [30.0, 67.7], [29.6, 66.0], [30.1, 64.0], [31.5, 62.9], [27.8, 60.5], [28.21, 59.4],
+      [27.4, 57.9], [27.7, 57.3], [28.2, 56.1], [30.9, 55.6], [31.8, 54.0], [32.7, 53.3], [31.4, 52.1], [34.4, 51.8],
+      [35.4, 50.6], [37.5, 50.4], [40.1, 49.6], [40.0, 47.9], [38.2, 47.1], [37.5, 46.5], [36.6, 45.3], [37.3, 44.7],
+      [39.7, 43.5], [40.0, 43.4], [42.0, 43.2], [44.0, 42.7], [46.0, 41.8], [47.8, 41.2], [48.6, 41.8], [47.5, 43.5],
+      [47.0, 45.0], [49.0, 46.4], [48.6, 47.4], [46.5, 48.5], [47.1, 49.2], [46.9, 50.0], [48.7, 50.6], [50.6, 51.6],
+      [55.0, 50.9], [61.0, 50.8], [61.4, 52.0], [61.6, 54.0], [65.0, 54.5], [69.0, 55.4], [73.6, 54.0], [76.8, 54.0],
+      [79.0, 52.4], [83.0, 50.8], [87.4, 49.1], [90.0, 50.0], [98.0, 50.5], [102.0, 50.3], [106.7, 50.3], [114.0, 50.2],
+      [119.0, 50.0], [120.0, 52.6], [126.0, 53.0], [127.6, 50.1], [131.0, 47.7], [134.7, 48.3], [133.1, 45.1],
+      [131.3, 44.8], [131.25, 43.0], [130.7, 42.4], [132.5, 42.7], [135.5, 43.5], [141.0, 48.5], [140.5, 53.0], [142.0, 59.0],
+      [150.8, 59.6], [155.0, 59.2], [156.5, 51.0], [163.0, 56.0], [170.0, 60.0], [180.0, 65.0], [180.0, 72.0],
+      [140.0, 76.0], [105.0, 78.0], [70.0, 74.0], [60.0, 70.0], [43.0, 68.5], [33.0, 69.5]],
+    [[28.2, 56.1], [30.9, 55.6], [31.8, 54.0], [32.7, 53.3], [31.4, 52.1], [30.6, 51.4], [28.5, 51.55], [27.0, 51.6],
+      [25.5, 51.9], [24.0, 51.6], [23.6, 51.5], [23.65, 52.08], [23.9, 53.0], [23.5, 53.95], [24.4, 53.9], [25.5, 54.3],
+      [25.75, 54.8], [26.6, 55.67], [27.6, 55.8]],
+    [[19.6, 54.3], [22.9, 54.3], [22.9, 55.3], [19.6, 55.3]],
+  ],
+}];
+function inPolygon([x, y], poly) {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, yi] = poly[i], [xj, yj] = poly[j];
+    if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+function inGlobalRegion(r) {
+  if (r.country) return !OTHER_REGIONS.some((g) => g.countries.includes(r.country));
+  const m = marker(r.sensor_id)?.geo;
+  const p = [Number(m?.lng), Number(m?.lat)];
+  if (!m || !Number.isFinite(p[0]) || !Number.isFinite(p[1]) || (p[0] === 0 && p[1] === 0)) return true;
+  return !OTHER_REGIONS.some((g) => g.outlines.some((o) => inPolygon(p, o)));
+}
 function renderBrowse(tok) {
   app.innerHTML = `
     <div class="bar">${barBack()}</div>
@@ -512,10 +551,10 @@ function renderBrowse(tok) {
     <div id="dir" class="dir" aria-live="polite"><p class="empty">Loading the sensors…</p></div>
     <p class="msg" id="msg"></p>`;
   $("#back").onclick = () => back("#/add");
-  directory().then((list) => {
+  Promise.all([directory(), markers().catch(() => [])]).then(([list]) => {
     if (tok !== renderToken) return;
     const mine = new Set(saved().map((x) => x.id));
-    const rows = list.map((r) => ({
+    const rows = list.filter(inGlobalRegion).map((r) => ({
       ...r, name: sensorName(r.sensor_id), type: rowType(r),
       place: r.country || UNKNOWN_PLACE, city: r.city || r.state || "",
     }));

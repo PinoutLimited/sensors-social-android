@@ -1,5 +1,5 @@
 /*
- * sensors.social Android app (v0.3.5), screens from the app design
+ * sensors.social app for Android and iPhone (one www/ for both), screens from the app design
  * styled by the Brand Family System (Pinout Limited).
  *   #/              my sensors: one card per device, key reading, status, three small readings
  *   #/add           add a sensor: set up a new Altruist / scan a QR / paste an address
@@ -244,7 +244,7 @@ const barBack = (label = "Back") => `<button class="icon-btn plain" id="back" ar
 function setMsg(t, kind = "") { const m = $("#msg"); if (m) { m.textContent = t; m.className = "msg" + (kind ? " " + kind : ""); } }
 
 /* ---------- footer ---------- */
-const REPO = "https://github.com/PinoutLimited/sensors-social-android";
+const REPO = "https://github.com/PinoutLimited/sensors-social-app";
 /** "ios" in the iPhone app, "android" in the Android one; the same www/ ships in both. */
 const IOS = window.Capacitor?.getPlatform?.() === "ios";
 const OS = IOS ? "iOS" : "Android";

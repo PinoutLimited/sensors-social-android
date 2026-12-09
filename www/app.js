@@ -1076,9 +1076,9 @@ async function renderProfileEdit(id, tok) {
       <label class="btn outline sm" for="pfiles">Add photos</label>
       <input id="pfiles" type="file" accept="image/*" multiple hidden>
       <p class="muted small">No faces, house numbers or street signs: the photo is public. Location data is removed from the file.</p>
-      <label class="lbl" for="pseed">Owner's secret phrase</label>
-      <textarea id="pseed" rows="3" spellcheck="false" autocapitalize="off" placeholder="twelve words of the account that owns this sensor"></textarea>
-      <p class="muted small">Used once to sign the profile on Robonomics, never saved and never sent anywhere.</p>
+      <label class="lbl" for="pseed">Account backup</label>
+      <textarea id="pseed" rows="3" spellcheck="false" autocapitalize="off" placeholder="the 12 backup words of the account this sensor is registered to"></textarea>
+      <p class="muted small">Confirms you own the sensor. Used once on this phone, never saved and never sent anywhere.</p>
       <button class="btn" type="submit" id="pgo">Publish</button>
       <p class="msg" id="msg"></p>
     </form>`;

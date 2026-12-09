@@ -174,7 +174,7 @@ export async function publishProfile(opts) {
   const say = (t) => opts.onStatus?.(t);
   const phrase = String(opts.mnemonic || "").trim().split(/\s+/).join(" ");
   await cryptoWaitReady();
-  if (!mnemonicValidate(phrase)) throw new Error("The secret phrase is not valid");
+  if (!mnemonicValidate(phrase)) throw new Error("These backup words are not valid");
   const pair = new Keyring({ type: "sr25519", ss58Format: 32 }).addFromMnemonic(phrase);
   const owner = pair.address;
 
@@ -184,7 +184,7 @@ export async function publishProfile(opts) {
   try {
     const devices = (await api.query.rws.devices(owner)).map((d) => d.toString());
     if (!devices.includes(opts.sensor)) {
-      throw new Error("This secret phrase is not the owner of this sensor (the sensor is not in its subscription)");
+      throw new Error("This sensor is registered to another account");
     }
     // With an RWS subscription the owner writes for free through rws.call (the owner must be one
     // of its own devices). Without one, the CPS calls are sent directly and the owner pays the

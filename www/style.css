@@ -373,3 +373,11 @@ html.scanning #app, html.scanning body::before { visibility: hidden; }
 .prof-form .btn.outline { justify-self: start; }
 .page-h { margin: 8px 0 4px; font-size: 24px; }
 .muted.small { font-size: 13px; margin: 0; }
+
+/* devices on this Wi-Fi */
+.on-wifi { color: var(--blue); font-weight: 600; }
+.lan-row { display: flex; gap: 12px; align-items: center; padding: 14px 16px; margin-bottom: 10px; }
+.lan-row .tx { flex: 1; min-width: 0; }
+.lan-row b { display: block; font-weight: 600; }
+.lan-row small { display: block; font-size: 13px; color: var(--muted); margin-top: 2px; overflow-wrap: anywhere; }
+.dot.live { background: var(--blue); box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 22%, transparent); }

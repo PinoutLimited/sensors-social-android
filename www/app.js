@@ -206,6 +206,50 @@ function keysOf(rec) {
   return ORDER.filter((k) => ks.includes(k));
 }
 
+/* ---------- devices on this Wi-Fi (www/local.js; native LocalDevices plugin finds them) ---------- */
+const LOCAL_KEY = "ss.local.v1"; // sensor id → { host, name, model, at }: where it was last seen on Wi-Fi
+const LOCAL_TTL = 60;
+const LIVE_EVERY = 30; // the firmware measures every 30 s (sending_intervall_ms)
+let localScan = null; // { t, list: [{ id, host, name, model }] }, or a pending promise in .p
+const canBrowse = () => !!window.Capacitor?.Plugins?.LocalDevices;
+
+/** The device's sensor address: /device-info.json, or its open /status page when that one asks for
+ * the web password (firmware issue: advertise it in mDNS TXT instead). */
+async function identify(host) {
+  try {
+    const j = await deviceGet(host, "/device-info.json");
+    if (j?.sensor) return String(j.sensor);
+  } catch {}
+  return statusAddress(await deviceGet(host, "/status", { timeout: 6000, as: "text" }));
+}
+function rememberLocal(entry) {
+  const seen = loadJSON(LOCAL_KEY, {});
+  seen[entry.id] = { host: entry.host, name: entry.name, model: entry.model, at: now() };
+  saveJSON(LOCAL_KEY, seen);
+}
+/** Altruist devices on this Wi-Fi with their sensor ids, browsed at most once a minute. */
+async function scanLocal(force = false) {
+  if (!canBrowse()) return [];
+  if (localScan?.p) return localScan.p;
+  if (!force && localScan && now() - localScan.t < LOCAL_TTL) return localScan.list;
+  const p = (async () => {
+    let devices = [];
+    try { devices = (await window.Capacitor.Plugins.LocalDevices.browse({ timeout: 3000 })).devices || []; } catch {}
+    const list = (await Promise.all(devices.filter((d) => isLocalHost(d.ip)).map(async (d) => {
+      try {
+        const id = await identify(d.ip);
+        return id ? { id, host: d.ip, name: d.name, model: d.model } : null;
+      } catch { return null; }
+    }))).filter(Boolean);
+    list.forEach(rememberLocal);
+    localScan = { t: now(), list };
+    return list;
+  })();
+  localScan = { ...(localScan || {}), p };
+  return p;
+}
+const localOf = (id) => localScan?.list?.find((d) => d.id === id) || null;
+
 /* ---------- navigation: pushState with depth, so in-app Back and Android Back agree ---------- */
 function nav(hash, replace = false) {
   if (replace) history.replaceState({ d: history.state?.d || 0 }, "", hash);
@@ -313,6 +357,7 @@ function renderHome(tok) {
     </div>
     <h1>Saved sensors</h1>
     <div id="list" style="margin-top:20px">${items.length ? "" : `<div class="card empty">No sensors yet. Set up a new Altruist or save one that is already on the map.</div>`}</div>
+    <div id="lan"></div>
     <div class="grow"></div>
     <div class="foot">
       <button class="btn" id="add">${ICON.plus}Add a sensor</button>
@@ -345,12 +390,29 @@ function renderHome(tok) {
         list.appendChild(deviceCard(item.id, tok));
       }
     }
+    showLan(tok);
   });
+}
+
+/** Devices found on this Wi-Fi: saved ones get an "On Wi-Fi" tag, the others are offered here. */
+async function showLan(tok) {
+  const found = await scanLocal();
+  if (tok !== renderToken) return;
+  for (const d of found) $(`#list .dev-card[data-id="${CSS.escape(d.id)}"] .dh-t small`)?.insertAdjacentHTML("beforeend", ` · <span class="on-wifi">On Wi-Fi</span>`);
+  const shown = new Set([...document.querySelectorAll("#list .dev-card")].map((c) => c.dataset.id));
+  const extra = found.filter((d) => !shown.has(d.id));
+  if (!extra.length) return;
+  $("#lan").innerHTML = `<div class="owner-head"><b>On this Wi-Fi</b></div>` + extra.map((d) => `
+    <div class="card lan-row"><img class="type-ic" src="img/type-${d.model === "insight" ? "insight" : "urban"}.webp" alt="">
+      <span class="tx"><b>${esc(sensorName(d.id))}</b><small>${esc(TYPE_TITLE[d.model] || "Altruist")} · ${esc(d.host)}</small></span>
+      <button class="btn outline sm" data-id="${esc(d.id)}">Save</button></div>`).join("");
+  $("#lan").querySelectorAll("button[data-id]").forEach((b) => (b.onclick = () => addItem(b.dataset.id, "sensor")));
 }
 
 function deviceCard(id, tok) {
   const b = document.createElement("button");
   b.className = "card dev-card";
+  b.dataset.id = id;
   const head = () => `<div class="dev-head">${typeIcon(id)}<div class="dh-t"><b>${esc(deviceTitle(id))}</b><small>${esc(deviceSub(id))}</small></div>`;
   b.innerHTML = `${head()}${chipHTML(null, "…")}</div>
     <div class="dev-main"><div class="v"><span class="num">—</span><span></span></div><small class="when">Loading…</small></div>`;
@@ -617,6 +679,12 @@ function renderAdd() {
         <div class="field"><input id="q" placeholder="Name or 4…" spellcheck="false" autocapitalize="off" autocomplete="off"><button class="btn outline sm" type="submit">Add</button></div>
         <div class="sugg" id="sugg" role="listbox" aria-label="Matching sensors and owners"></div>
       </form>
+      ${canBrowse() ? `<form class="card" id="lf" autocomplete="off">
+        <label for="lq" style="display:block;font-size:17px;font-weight:600">On this Wi-Fi</label>
+        <p class="muted" style="margin:2px 0 10px;font-size:13px">Altruists on the phone’s Wi-Fi show up here. Or type the address from the device’s CONNECTED page.</p>
+        <div id="lanlist"><p class="muted" style="font-size:13px">Looking…</p></div>
+        <div class="field"><input id="lq" placeholder="192.168.1.23" inputmode="url" spellcheck="false" autocapitalize="off" autocomplete="off"><button class="btn outline sm" type="submit">Connect</button></div>
+      </form>` : ""}
     </div>
     <p class="msg" id="msg"></p>`;
   $("#back").onclick = () => back("#/");
@@ -626,6 +694,35 @@ function renderAdd() {
   $("#f").onsubmit = (e) => { e.preventDefault(); addFromText($("#q").value); };
   $("#q").oninput = () => suggest($("#q").value);
   markers().catch(() => {}); // warm up: the first suggestion should not wait for the network
+  if (canBrowse()) {
+    $("#lf").onsubmit = (e) => { e.preventDefault(); connectLocal($("#lq").value); };
+    scanLocal(true).then((found) => {
+      const box = $("#lanlist");
+      if (!box) return;
+      box.innerHTML = found.length ? found.map((d) => `<button type="button" class="dir-item" data-id="${esc(d.id)}">
+          <img class="type-ic" src="img/type-${d.model === "insight" ? "insight" : "urban"}.webp" alt="">
+          <span class="tx"><b>${esc(sensorName(d.id))}</b><small>${esc(TYPE_TITLE[d.model] || "Altruist")} · ${esc(d.host)}</small></span></button>`).join("")
+        : `<p class="muted" style="font-size:13px">No Altruist found on this Wi-Fi.</p>`;
+      box.querySelectorAll("[data-id]").forEach((b) => (b.onclick = () => addItem(b.dataset.id, "sensor")));
+    });
+  }
+}
+
+/** A device typed by address: read its sensor id, remember where it is, open it. */
+async function connectLocal(text) {
+  const host = localHostOf(text);
+  if (!host) { setMsg("Type the device’s address on your Wi-Fi, e.g. 192.168.1.23.", "err"); return; }
+  setMsg("Connecting…");
+  try {
+    const id = await identify(host);
+    if (!id) throw new Error("it did not report its sensor address");
+    const entry = { id, host, name: host, model: "" };
+    rememberLocal(entry);
+    if (localScan?.list && !localOf(id)) localScan.list.push(entry);
+    addItem(id, "sensor");
+  } catch (e) {
+    setMsg(`Could not reach ${host}: ${e.message}`, "err");
+  }
 }
 
 /** QR: Google code scanner first (Play services UI, no camera permission). Phones without Google
@@ -941,57 +1038,115 @@ async function renderDevice(id, tok) {
     $("#ticon").innerHTML = typeIcon(id);
     $("#ttype").textContent = deviceSub(id);
     const rec = freshest(id) || latestOf(r);
-    if (!rec) { $("#status").innerHTML = `<span class="dot"></span><span>No data for 24 h</span>`; return; }
-    const f = freshness(rec.timestamp);
-    const offline = f.stale;
-    $("#status").innerHTML = `<span class="dot" style="background:${offline ? NODATA : "var(--good)"}"></span><span${offline ? ' class="stale"' : ""}>${esc(f.text[0].toUpperCase() + f.text.slice(1))}</span>`;
-    const keys = keysOf(rec);
-    const pmKeys = PM.filter((k) => num(rec.data[k]));
-    const heroKeys = pmKeys.length ? pmKeys : [MAIN_KEY.find((k) => num(rec.data[k]) && ZONES[k])].filter(Boolean);
-    if (heroKeys.length) {
-      const h = document.createElement("div");
-      h.className = "card hero" + (offline ? " is-stale" : "");
-      let zAll = null;
-      const cols = heroKeys.map((k) => {
-        const v = value(k, rec.data[k]);
-        const z = offline ? null : level(k, v);
-        zAll = worse(zAll, z);
-        return `<button class="hero-col" data-k="${k}"><span class="hc-top"><span>${esc(labelOf(k))}</span>${zoneWord(z)}</span>
-          <span class="v"><span class="num">${fmt(k, v)}</span><span>${esc(unitOf(k))}</span></span>${scaleHTML(k, rec.data[k])}</button>`;
-      });
-      const title = heroKeys.length > 1 ? "Particulate matter" : PARAMS[heroKeys[0]].long || labelOf(heroKeys[0]);
-      // One value (CO₂ on Insight): title and zone sit in the card's top row, the column drops its own.
-      if (heroKeys.length === 1) h.classList.add("single");
-      h.innerHTML = `<div class="top"><span>${esc(title)}</span>${zoneWord(zAll)}</div>
-        <div class="hero-cols${heroKeys.length > 1 ? " two" : ""}">${cols.join("")}</div>`;
-      h.querySelectorAll(".hero-col").forEach((c) => (c.onclick = () => openParam(id, c.dataset.k)));
-      $("#hero").appendChild(h);
-    }
-    const tiles = $("#tiles");
-    // the noise tile already shows the peak
-    for (const k of keys.filter((k) => !heroKeys.includes(k) && !(k === "noisemax" && num(rec.data.noiseavg)))) {
-      const raw = rec.data[k];
-      const t = document.createElement("button");
-      t.className = "tile";
-      if (!num(raw)) {
-        t.classList.add("locked");
-        t.innerHTML = `<div class="t-top"><span>${esc(labelOf(k))}</span></div><div class="t-val">Encrypted — open on the map as the owner</div>`;
-        t.onclick = () => $("#map").click();
-      } else {
-        const v = value(k, raw);
-        const z = offline ? null : level(k, v);
-        const extra = k === "noiseavg" && num(rec.data.noisemax) ? ` · peak ${fmt("noisemax", rec.data.noisemax)}` : "";
-        if (offline) t.classList.add("is-stale");
-        t.innerHTML = `<div class="t-top"><span>${esc(labelOf(k))}</span>${zoneWord(z)}</div>
-          <div class="t-val"><span class="num">${fmt(k, v)}</span><span>${esc(unitOf(k))}${extra}</span></div>`;
-        t.onclick = () => openParam(id, k);
-      }
-      tiles.appendChild(t);
+    if (!rec) {
+      $("#status").innerHTML = `<span class="dot"></span><span>No data for 24 h</span>`;
+    } else {
+      const f = freshness(rec.timestamp);
+      const offline = f.stale;
+      $("#status").innerHTML = `<span class="dot" style="background:${offline ? NODATA : "var(--good)"}"></span><span${offline ? ' class="stale"' : ""}>${esc(f.text[0].toUpperCase() + f.text.slice(1))}</span>`;
+      paintReadings(id, rec, offline);
     }
   } catch (e) {
     if (tok === renderToken) $("#status").innerHTML = `<span class="dot"></span><span>Could not reach RoSeMAN: ${esc(e.message)}</span>`;
   }
+  if (tok === renderToken) startLive(id, tok);
 }
+
+/** The map's latest reading again, with its own status line: when live readings stop. */
+function paintMap(id) {
+  const rec = freshest(id);
+  if (!rec) { $("#status").innerHTML = `<span class="dot"></span><span>No data for 24 h</span>`; $("#hero").innerHTML = $("#tiles").innerHTML = ""; return; }
+  const f = freshness(rec.timestamp);
+  $("#status").innerHTML = `<span class="dot" style="background:${f.stale ? NODATA : "var(--good)"}"></span><span${f.stale ? ' class="stale"' : ""}>${esc(f.text[0].toUpperCase() + f.text.slice(1))}</span>`;
+  paintReadings(id, rec, f.stale);
+}
+
+/** While this screen is open and the device is on the phone's Wi-Fi, its /data.json replaces the
+ * map's latest reading every LIVE_EVERY s (it measures no faster). Charts stay on RoSeMAN data.
+ * Whose readings these are is checked, not assumed: a host is used only after it reported this
+ * sensor's address in this session (a remembered address may be another device on another network),
+ * and every reading must come from the same board (data.json sensor_id) as the first one. When the
+ * device stops answering twice, or the board changes, the map's reading comes back. */
+async function startLive(id, tok) {
+  if (!canBrowse()) return;
+  let host = localOf(id)?.host || null;
+  if (!host) {
+    const remembered = loadJSON(LOCAL_KEY, {})[id]?.host;
+    if (remembered && (await identify(remembered).catch(() => "")) === id) host = remembered;
+    else host = (await scanLocal(!!remembered)).find((d) => d.id === id)?.host || null;
+  }
+  if (!host || tok !== renderToken) return;
+  let board = null, misses = 0;
+  const tick = async () => {
+    if (tok !== renderToken) return;
+    let l = null;
+    try { l = liveData(await deviceGet(host, "/data.json")); } catch {}
+    if (tok !== renderToken) return;
+    const sameBoard = l && (board === null || l.board === board);
+    if (sameBoard && Object.keys(l.data).length) {
+      board ??= l.board;
+      misses = 0;
+      paintReadings(id, { timestamp: now(), data: normalizeData(l.data) }, false);
+      const t = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      $("#status").innerHTML = `<span class="dot live"></span><span>Live from the device on your Wi-Fi · ${esc(t)}</span>`;
+    } else if (board === null || (l && !sameBoard) || ++misses >= 2) {
+      if (board !== null) paintMap(id);
+      return;
+    }
+    setTimeout(tick, LIVE_EVERY * 1000);
+  };
+  tick();
+}
+
+/** Hero and tiles for one reading: the map's latest from RoSeMAN, or a live one from the device. */
+function paintReadings(id, rec, offline) {
+  $("#hero").innerHTML = "";
+  $("#tiles").innerHTML = "";
+  const keys = keysOf(rec);
+  const pmKeys = PM.filter((k) => num(rec.data[k]));
+  const heroKeys = pmKeys.length ? pmKeys : [MAIN_KEY.find((k) => num(rec.data[k]) && ZONES[k])].filter(Boolean);
+  if (heroKeys.length) {
+    const h = document.createElement("div");
+    h.className = "card hero" + (offline ? " is-stale" : "");
+    let zAll = null;
+    const cols = heroKeys.map((k) => {
+      const v = value(k, rec.data[k]);
+      const z = offline ? null : level(k, v);
+      zAll = worse(zAll, z);
+      return `<button class="hero-col" data-k="${k}"><span class="hc-top"><span>${esc(labelOf(k))}</span>${zoneWord(z)}</span>
+        <span class="v"><span class="num">${fmt(k, v)}</span><span>${esc(unitOf(k))}</span></span>${scaleHTML(k, rec.data[k])}</button>`;
+    });
+    const title = heroKeys.length > 1 ? "Particulate matter" : PARAMS[heroKeys[0]].long || labelOf(heroKeys[0]);
+    // One value (CO₂ on Insight): title and zone sit in the card's top row, the column drops its own.
+    if (heroKeys.length === 1) h.classList.add("single");
+    h.innerHTML = `<div class="top"><span>${esc(title)}</span>${zoneWord(zAll)}</div>
+      <div class="hero-cols${heroKeys.length > 1 ? " two" : ""}">${cols.join("")}</div>`;
+    h.querySelectorAll(".hero-col").forEach((c) => (c.onclick = () => openParam(id, c.dataset.k)));
+    $("#hero").appendChild(h);
+  }
+  const tiles = $("#tiles");
+  // the noise tile already shows the peak
+  for (const k of keys.filter((k) => !heroKeys.includes(k) && !(k === "noisemax" && num(rec.data.noiseavg)))) {
+    const raw = rec.data[k];
+    const t = document.createElement("button");
+    t.className = "tile";
+    if (!num(raw)) {
+      t.classList.add("locked");
+      t.innerHTML = `<div class="t-top"><span>${esc(labelOf(k))}</span></div><div class="t-val">Encrypted — open on the map as the owner</div>`;
+      t.onclick = () => $("#map").click();
+    } else {
+      const v = value(k, raw);
+      const z = offline ? null : level(k, v);
+      const extra = k === "noiseavg" && num(rec.data.noisemax) ? ` · peak ${fmt("noisemax", rec.data.noisemax)}` : "";
+      if (offline) t.classList.add("is-stale");
+      t.innerHTML = `<div class="t-top"><span>${esc(labelOf(k))}</span>${zoneWord(z)}</div>
+        <div class="t-val"><span class="num">${fmt(k, v)}</span><span>${esc(unitOf(k))}${extra}</span></div>`;
+      t.onclick = () => openParam(id, k);
+    }
+    tiles.appendChild(t);
+  }
+}
+
 
 /* ---------- sensor profile: photos and the owner's description ---------- */
 async function profileNode() {

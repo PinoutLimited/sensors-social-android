@@ -64,15 +64,81 @@ function statusAddress(html) {
   return m ? m[1] : "";
 }
 
-/** GET http://<host><path> through native HTTP; JSON is parsed unless as = "text". */
+/** GET http://<host><path> through native HTTP; JSON is parsed unless as = "text", or "full" for
+ * { text, headers } with lower-case header names. */
 async function deviceGet(host, path, { timeout = 4000, as = "json" } = {}) {
   if (!isLocalHost(host)) throw new Error("Not an address on this Wi-Fi");
   const H = typeof window !== "undefined" && window.Capacitor?.Plugins?.CapacitorHttp;
   if (!H) throw new Error("Works in the phone app only");
   const r = await H.request({ method: "GET", url: `http://${host}${path}`, connectTimeout: timeout, readTimeout: timeout, responseType: "text" });
-  if (r.status !== 200) throw new Error("HTTP " + r.status);
+  if (r.status !== 200) throw Object.assign(new Error("HTTP " + r.status), { status: r.status });
+  if (as === "full") {
+    const h = Object.fromEntries(Object.entries(r.headers || {}).map(([k, v]) => [k.toLowerCase(), v]));
+    return { text: typeof r.data === "string" ? r.data : "", headers: h };
+  }
   if (as === "text") return typeof r.data === "string" ? r.data : JSON.stringify(r.data);
   return typeof r.data === "string" ? JSON.parse(r.data) : r.data;
 }
 
-if (typeof module !== "undefined") module.exports = { isLocalHost, localHostOf, liveData, statusAddress };
+/* ---------- history from an Insight's SD card (firmware: docs/local-history-api.md) ---------- */
+/* Which folder and CSV column hold a map key, best first. Pressure is in Pa there, as in data.json. */
+const HISTORY_SOURCES = {
+  co2: [["SCD4x", "co2"]],
+  temperature: [["SCD4x", "temperature"], ["BME680", "temperature"], ["BME280", "temperature"]],
+  humidity: [["SCD4x", "humidity"], ["BME680", "humidity"], ["BME280", "humidity"]],
+  pressure: [["BME680", "pressure"], ["BME280", "pressure"], ["BMP280", "pressure"]],
+  pm10: [["SDS", "P1"]],
+  pm25: [["SDS", "P2"]],
+  noiseavg: [["ICS43434", "noiseAvg"]],
+  noisemax: [["ICS43434", "noiseMax"]],
+};
+
+/** { folder, field, days: ["YYYY-MM-DD", …] } for a map key in /history/index.json, or null. */
+function historySource(index, key) {
+  if (!index?.card || !Array.isArray(index.sensors)) return null;
+  for (const [folder, field] of HISTORY_SOURCES[key] || []) {
+    const s = index.sensors.find((x) => x.name === folder && (x.fields || []).includes(field));
+    if (s) return { folder, field, days: (s.days || []).map((d) => d.day).sort() };
+  }
+  return null;
+}
+
+/** Day files that can hold readings of [start, end] (epoch s): files are named by the device's local
+ * date, so one day of margin each side covers any time zone. */
+function historyDays(days, start, end) {
+  const iso = (t) => new Date(t * 1000).toISOString().slice(0, 10);
+  const lo = iso(start - 86400), hi = iso(end + 86400);
+  return days.filter((d) => d >= lo && d <= hi);
+}
+
+/** [[timestamp, value], …] of one column from a day CSV. Header lines can repeat inside a file
+ * (firmware #217) and columns are found by the latest header; a cut last line is skipped. */
+function parseHistoryCsv(text, field) {
+  const out = [];
+  let col = -1;
+  const lines = String(text || "").split("\n");
+  if (!String(text).endsWith("\n")) lines.pop();
+  for (const raw of lines) {
+    const cells = raw.trim().split(",");
+    if (cells[0] === "timestamp") { col = cells.indexOf(field); continue; }
+    if (col < 1 || cells.length <= col) continue;
+    const t = Number(cells[0]), v = Number(cells[col]);
+    if (Number.isInteger(t) && t > 1.6e9 && cells[col] !== "" && Number.isFinite(v)) out.push([t, v]);
+  }
+  return out;
+}
+
+/** Device points only where the map has nothing within gap seconds: the map stays the source where
+ * it has data, the device fills its holes. Both inputs sorted by time; result sorted. */
+function fillGaps(mapPts, devPts, gap = 900) {
+  const ts = mapPts.map((p) => p[0]);
+  const near = (t) => {
+    let lo = 0, hi = ts.length;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (ts[m] < t) lo = m + 1; else hi = m; }
+    return (lo < ts.length && ts[lo] - t <= gap) || (lo > 0 && t - ts[lo - 1] <= gap);
+  };
+  const added = devPts.filter((p) => !near(p[0]));
+  return { points: [...mapPts, ...added].sort((a, b) => a[0] - b[0]), added: added.length };
+}
+
+if (typeof module !== "undefined") module.exports = { isLocalHost, localHostOf, liveData, statusAddress, historySource, historyDays, parseHistoryCsv, fillGaps };

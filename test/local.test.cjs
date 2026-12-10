@@ -45,3 +45,40 @@ test("sensor address from the open /status page", () => {
   assert.equal(statusAddress(html), "4FFsYZpSVHEcrud722XXNLJVF8eZEwNCDEytH3ihz8FEo4rg");
   assert.equal(statusAddress("<p>Robonomics address Not Set</p>"), "");
 });
+
+const { historySource, historyDays, parseHistoryCsv, fillGaps } = require("../www/local.js");
+
+// /history/index.json of the living-room Insight, firmware ea3ac9c, 10 Dec 2026 (fields shortened)
+const INDEX = { format: "history1", card: true, sensors: [
+  { name: "BME680", fields: ["temperature", "pressure", "humidity", "voc_ppb"], days: [{ day: "2026-12-10", size: 4656 }] },
+  { name: "SCD4x", fields: ["co2", "temperature", "humidity"], days: [{ day: "2026-12-10", size: 980 }, { day: "2026-12-09", size: 10 }] }] };
+
+test("history source: SCD4x for CO₂ and climate, BME680 for pressure, nothing without a card", () => {
+  assert.deepEqual(historySource(INDEX, "co2"), { folder: "SCD4x", field: "co2", days: ["2026-12-09", "2026-12-10"] });
+  assert.equal(historySource(INDEX, "temperature").folder, "SCD4x");
+  assert.equal(historySource(INDEX, "pressure").folder, "BME680");
+  assert.equal(historySource(INDEX, "pm25"), null);
+  assert.equal(historySource({ card: false, sensors: [] }, "co2"), null);
+});
+
+test("history days: the period plus a day of margin each side", () => {
+  const days = ["2026-11-01", "2026-12-08", "2026-12-09", "2026-12-10"];
+  const end = Date.UTC(2026, 11, 10, 10) / 1000;
+  assert.deepEqual(historyDays(days, end - 86400, end), ["2026-12-08", "2026-12-09", "2026-12-10"]);
+});
+
+test("day CSV: repeated headers skipped, cut last line dropped (rows from the living room, 10 Dec)", () => {
+  const csv = "timestamp,co2,temperature,humidity\n1796891776,1039.00,24.49,41.29\ntimestamp,co2,temperature,humidity\n1796892376,968.00,24.91,40.97\n1796892676,96";
+  assert.deepEqual(parseHistoryCsv(csv, "co2"), [[1796891776, 1039], [1796892376, 968]]);
+  assert.deepEqual(parseHistoryCsv(csv, "humidity"), [[1796891776, 41.29], [1796892376, 40.97]]);
+  assert.deepEqual(parseHistoryCsv(csv, "pm25"), []);
+});
+
+test("device points fill only the map's gaps", () => {
+  const map = [[1000, 1], [1300, 1], [5000, 1]];
+  const dev = [[1100, 2], [2500, 2], [3000, 2], [4500, 2]];
+  const r = fillGaps(map, dev, 600);
+  assert.equal(r.added, 2);
+  assert.deepEqual(r.points, [[1000, 1], [1300, 1], [2500, 2], [3000, 2], [5000, 1]]);
+  assert.equal(fillGaps([], dev).added, 4);
+});

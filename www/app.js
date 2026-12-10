@@ -206,6 +206,49 @@ function keysOf(rec) {
   return ORDER.filter((k) => ks.includes(k));
 }
 
+/* ---------- devices on this Wi-Fi (www/local.js; native LocalDevices plugin finds them) ---------- */
+const LOCAL_KEY = "ss.local.v1"; // sensor id → { host, name, model, at }: where it was last seen on Wi-Fi
+const LOCAL_TTL = 60;
+let localScan = null; // { t, list: [{ id, host, name, model }] }, or a pending promise in .p
+const canBrowse = () => !!window.Capacitor?.Plugins?.LocalDevices;
+
+/** The device's sensor address: /device-info.json, or its open /status page when that one asks for
+ * the web password (firmware issue: advertise it in mDNS TXT instead). */
+async function identify(host) {
+  try {
+    const j = await deviceGet(host, "/device-info.json");
+    if (j?.sensor) return String(j.sensor);
+  } catch {}
+  return statusAddress(await deviceGet(host, "/status", { timeout: 6000, as: "text" }));
+}
+function rememberLocal(entry) {
+  const seen = loadJSON(LOCAL_KEY, {});
+  seen[entry.id] = { host: entry.host, name: entry.name, model: entry.model, at: now() };
+  saveJSON(LOCAL_KEY, seen);
+}
+/** Altruist devices on this Wi-Fi with their sensor ids, browsed at most once a minute. */
+async function scanLocal(force = false) {
+  if (!canBrowse()) return [];
+  if (localScan?.p) return localScan.p;
+  if (!force && localScan && now() - localScan.t < LOCAL_TTL) return localScan.list;
+  const p = (async () => {
+    let devices = [];
+    try { devices = (await window.Capacitor.Plugins.LocalDevices.browse({ timeout: 3000 })).devices || []; } catch {}
+    const list = (await Promise.all(devices.filter((d) => isLocalHost(d.ip)).map(async (d) => {
+      try {
+        const id = await identify(d.ip);
+        return id ? { id, host: d.ip, name: d.name, model: d.model } : null;
+      } catch { return null; }
+    }))).filter(Boolean);
+    list.forEach(rememberLocal);
+    localScan = { t: now(), list };
+    return list;
+  })();
+  localScan = { ...(localScan || {}), p };
+  return p;
+}
+const localOf = (id) => localScan?.list?.find((d) => d.id === id) || null;
+
 /* ---------- navigation: pushState with depth, so in-app Back and Android Back agree ---------- */
 function nav(hash, replace = false) {
   if (replace) history.replaceState({ d: history.state?.d || 0 }, "", hash);
@@ -313,6 +356,7 @@ function renderHome(tok) {
     </div>
     <h1>Saved sensors</h1>
     <div id="list" style="margin-top:20px">${items.length ? "" : `<div class="card empty">No sensors yet. Set up a new Altruist or save one that is already on the map.</div>`}</div>
+    <div id="lan"></div>
     <div class="grow"></div>
     <div class="foot">
       <button class="btn" id="add">${ICON.plus}Add a sensor</button>
@@ -345,12 +389,29 @@ function renderHome(tok) {
         list.appendChild(deviceCard(item.id, tok));
       }
     }
+    showLan(tok);
   });
+}
+
+/** Devices found on this Wi-Fi: saved ones get an "On Wi-Fi" tag, the others are offered here. */
+async function showLan(tok) {
+  const found = await scanLocal();
+  if (tok !== renderToken) return;
+  for (const d of found) $(`#list .dev-card[data-id="${CSS.escape(d.id)}"] .dh-t small`)?.insertAdjacentHTML("beforeend", ` · <span class="on-wifi">On Wi-Fi</span>`);
+  const shown = new Set([...document.querySelectorAll("#list .dev-card")].map((c) => c.dataset.id));
+  const extra = found.filter((d) => !shown.has(d.id));
+  if (!extra.length) return;
+  $("#lan").innerHTML = `<div class="owner-head"><b>On this Wi-Fi</b></div>` + extra.map((d) => `
+    <div class="card lan-row"><img class="type-ic" src="img/type-${d.model === "insight" ? "insight" : "urban"}.webp" alt="">
+      <span class="tx"><b>${esc(sensorName(d.id))}</b><small>${esc(TYPE_TITLE[d.model] || "Altruist")} · ${esc(d.host)}</small></span>
+      <button class="btn outline sm" data-id="${esc(d.id)}">Save</button></div>`).join("");
+  $("#lan").querySelectorAll("button[data-id]").forEach((b) => (b.onclick = () => addItem(b.dataset.id, "sensor")));
 }
 
 function deviceCard(id, tok) {
   const b = document.createElement("button");
   b.className = "card dev-card";
+  b.dataset.id = id;
   const head = () => `<div class="dev-head">${typeIcon(id)}<div class="dh-t"><b>${esc(deviceTitle(id))}</b><small>${esc(deviceSub(id))}</small></div>`;
   b.innerHTML = `${head()}${chipHTML(null, "…")}</div>
     <div class="dev-main"><div class="v"><span class="num">—</span><span></span></div><small class="when">Loading…</small></div>`;
@@ -617,6 +678,12 @@ function renderAdd() {
         <div class="field"><input id="q" placeholder="Name or 4…" spellcheck="false" autocapitalize="off" autocomplete="off"><button class="btn outline sm" type="submit">Add</button></div>
         <div class="sugg" id="sugg" role="listbox" aria-label="Matching sensors and owners"></div>
       </form>
+      ${canBrowse() ? `<form class="card" id="lf" autocomplete="off">
+        <label for="lq" style="display:block;font-size:17px;font-weight:600">On this Wi-Fi</label>
+        <p class="muted" style="margin:2px 0 10px;font-size:13px">Altruists on the phone’s Wi-Fi show up here. Or type the address from the device’s CONNECTED page.</p>
+        <div id="lanlist"><p class="muted" style="font-size:13px">Looking…</p></div>
+        <div class="field"><input id="lq" placeholder="192.168.1.23" inputmode="url" spellcheck="false" autocapitalize="off" autocomplete="off"><button class="btn outline sm" type="submit">Connect</button></div>
+      </form>` : ""}
     </div>
     <p class="msg" id="msg"></p>`;
   $("#back").onclick = () => back("#/");
@@ -626,6 +693,35 @@ function renderAdd() {
   $("#f").onsubmit = (e) => { e.preventDefault(); addFromText($("#q").value); };
   $("#q").oninput = () => suggest($("#q").value);
   markers().catch(() => {}); // warm up: the first suggestion should not wait for the network
+  if (canBrowse()) {
+    $("#lf").onsubmit = (e) => { e.preventDefault(); connectLocal($("#lq").value); };
+    scanLocal(true).then((found) => {
+      const box = $("#lanlist");
+      if (!box) return;
+      box.innerHTML = found.length ? found.map((d) => `<button type="button" class="dir-item" data-id="${esc(d.id)}">
+          <img class="type-ic" src="img/type-${d.model === "insight" ? "insight" : "urban"}.webp" alt="">
+          <span class="tx"><b>${esc(sensorName(d.id))}</b><small>${esc(TYPE_TITLE[d.model] || "Altruist")} · ${esc(d.host)}</small></span></button>`).join("")
+        : `<p class="muted" style="font-size:13px">No Altruist found on this Wi-Fi.</p>`;
+      box.querySelectorAll("[data-id]").forEach((b) => (b.onclick = () => addItem(b.dataset.id, "sensor")));
+    });
+  }
+}
+
+/** A device typed by address: read its sensor id, remember where it is, open it. */
+async function connectLocal(text) {
+  const host = localHostOf(text);
+  if (!host) { setMsg("Type the device’s address on your Wi-Fi, e.g. 192.168.1.23.", "err"); return; }
+  setMsg("Connecting…");
+  try {
+    const id = await identify(host);
+    if (!id) throw new Error("it did not report its sensor address");
+    const entry = { id, host, name: host, model: "" };
+    rememberLocal(entry);
+    if (localScan?.list && !localOf(id)) localScan.list.push(entry);
+    addItem(id, "sensor");
+  } catch (e) {
+    setMsg(`Could not reach ${host}: ${e.message}`, "err");
+  }
 }
 
 /** QR: Google code scanner first (Play services UI, no camera permission). Phones without Google

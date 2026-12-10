@@ -1,6 +1,6 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { isLocalHost, localHostOf } = require("../www/local.js");
+const { isLocalHost, localHostOf, statusAddress } = require("../www/local.js");
 
 test("only private IPv4 and .local names count as local", () => {
   for (const h of ["192.168.16.19", "10.0.0.7", "172.16.1.1", "172.31.255.1", "169.254.3.4", "altruist-insight-6164.local", "altruist-oscar.local."])
@@ -16,3 +16,9 @@ test("typed or pasted addresses become a bare local host", () => {
   assert.equal(localHostOf("https://sensors.social/"), "");
 });
 
+test("sensor address from the open /status page", () => {
+  // markup of the status page top bar, office Urban, 10 Dec 2026
+  const html = "ta-copy='4FFsYZpSVHEcrud722XXNLJVF8eZEwNCDEytH3ihz8FEo4rg' data-copied='Copied'><span class='app-topbar__chip-addr-lbl'>Robonomics address</span><span class='app-topbar__chip-addr-val'>4FFsYZpSVHEcrud722XXNLJVF8eZEwNCDEytH3ihz8FEo4rg</span></button>";
+  assert.equal(statusAddress(html), "4FFsYZpSVHEcrud722XXNLJVF8eZEwNCDEytH3ihz8FEo4rg");
+  assert.equal(statusAddress("<p>Robonomics address Not Set</p>"), "");
+});

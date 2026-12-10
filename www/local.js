@@ -24,6 +24,14 @@ function localHostOf(text) {
   return isLocalHost(s) ? s.toLowerCase().replace(/\.$/, "") : "";
 }
 
+/** The sensor address on the device's open /status page, for devices whose /device-info.json sits
+ * behind the web password (or firmware without it). The page labels it "Robonomics address". */
+function statusAddress(html) {
+  const text = String(html || "").replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ");
+  const m = text.match(/Robonomics address\s*:?\s*([1-9A-HJ-NP-Za-km-z]{46,48})(?![1-9A-HJ-NP-Za-km-z])/);
+  return m ? m[1] : "";
+}
+
 /** GET http://<host><path> through native HTTP; JSON is parsed unless as = "text". */
 async function deviceGet(host, path, { timeout = 4000, as = "json" } = {}) {
   if (!isLocalHost(host)) throw new Error("Not an address on this Wi-Fi");
@@ -35,4 +43,4 @@ async function deviceGet(host, path, { timeout = 4000, as = "json" } = {}) {
   return typeof r.data === "string" ? JSON.parse(r.data) : r.data;
 }
 
-if (typeof module !== "undefined") module.exports = { isLocalHost, localHostOf };
+if (typeof module !== "undefined") module.exports = { isLocalHost, localHostOf, statusAddress };

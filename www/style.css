@@ -380,3 +380,4 @@ html.scanning #app, html.scanning body::before { visibility: hidden; }
 .lan-row .tx { flex: 1; min-width: 0; }
 .lan-row b { display: block; font-weight: 600; }
 .lan-row small { display: block; font-size: 13px; color: var(--muted); margin-top: 2px; overflow-wrap: anywhere; }
+.dot.live { background: var(--blue); box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 22%, transparent); }

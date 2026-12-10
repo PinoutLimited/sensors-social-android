@@ -398,7 +398,10 @@ function renderHome(tok) {
 async function showLan(tok) {
   const found = await scanLocal();
   if (tok !== renderToken) return;
-  for (const d of found) $(`#list .dev-card[data-id="${CSS.escape(d.id)}"] .dh-t small`)?.insertAdjacentHTML("beforeend", ` · <span class="on-wifi">On Wi-Fi</span>`);
+  for (const d of found) {
+    const small = $(`#list .dev-card[data-id="${CSS.escape(d.id)}"] .dh-t small`);
+    if (small && !small.querySelector(".on-wifi")) small.insertAdjacentHTML("beforeend", ` · <span class="on-wifi">On Wi-Fi</span>`);
+  }
   const shown = new Set([...document.querySelectorAll("#list .dev-card")].map((c) => c.dataset.id));
   const extra = found.filter((d) => !shown.has(d.id));
   if (!extra.length) return;
@@ -413,20 +416,22 @@ function deviceCard(id, tok) {
   const b = document.createElement("button");
   b.className = "card dev-card";
   b.dataset.id = id;
-  const head = () => `<div class="dev-head">${typeIcon(id)}<div class="dh-t"><b>${esc(deviceTitle(id))}</b><small>${esc(deviceSub(id))}</small></div>`;
+  const onWifi = () => (localOf(id) ? ` · <span class="on-wifi">On Wi-Fi</span>` : "");
+  const head = () => `<div class="dev-head">${typeIcon(id)}<div class="dh-t"><b>${esc(deviceTitle(id))}</b><small>${esc(deviceSub(id))}${onWifi()}</small></div>`;
   b.innerHTML = `${head()}${chipHTML(null, "…")}</div>
     <div class="dev-main"><div class="v"><span class="num">—</span><span></span></div><small class="when">Loading…</small></div>`;
   b.onclick = () => nav("#/s/" + encodeURIComponent(id));
-  rows(id).then((r) => {
-    if (tok !== renderToken) return;
-    const rec = freshest(id) || latestOf(r);
-    const setHead = (chip) => { b.querySelector(".dev-head").outerHTML = `${head()}${chip}</div>`; };
+  const setHead = (chip) => { b.querySelector(".dev-head").outerHTML = `${head()}${chip}</div>`; };
+  /** Values of one reading on the card; live = read from the device on this Wi-Fi just now. */
+  const fill = (rec, live) => {
+    const f = live ? { stale: false, text: "live from the device on Wi-Fi" } : freshness(rec.timestamp);
     const when = b.querySelector(".when");
-    if (!rec) { setHead(chipHTML(null)); when.textContent = "no data for 24 h"; when.classList.add("stale"); return; }
-    const f = freshness(rec.timestamp);
     when.textContent = f.text;
     when.classList.toggle("stale", f.stale);
+    when.classList.toggle("live", !!live);
     b.classList.toggle("is-stale", f.stale);
+    b.querySelector(".v2")?.replaceWith(Object.assign(document.createElement("div"), { className: "v" }));
+    b.querySelector(".mini")?.remove();
     const pm = PM.filter((k) => num(rec.data[k]));
     const main = pm.length ? pm : [MAIN_KEY.find((k) => num(rec.data[k]))].filter(Boolean);
     let z = null;
@@ -442,7 +447,27 @@ function deviceCard(id, tok) {
       m.innerHTML = minis.map((k) => `<div><small>${esc(labelOf(k))}${unitOf(k) ? ", " + esc(unitOf(k)) : ""}</small><span class="num">${fmt(k, value(k, rec.data[k]))}</span></div>`).join("");
       b.appendChild(m);
     }
-  }).catch(() => { if (tok === renderToken) b.querySelector(".dev-main small").textContent = "Could not load"; });
+  };
+  /** No fresh map data: the device's own reading, if it is on this Wi-Fi. */
+  const tryLive = async () => {
+    const rec = await liveOnce(id);
+    if (rec && tok === renderToken) fill(rec, true);
+    return !!rec;
+  };
+  rows(id).then(async (r) => {
+    if (tok !== renderToken) return;
+    const rec = freshest(id) || latestOf(r);
+    if (rec) fill(rec, false);
+    if (rec && !freshness(rec.timestamp).stale) return;
+    if (await tryLive() || rec || tok !== renderToken) return;
+    setHead(chipHTML(null));
+    const when = b.querySelector(".when");
+    when.textContent = "no data for 24 h";
+    when.classList.add("stale");
+  }).catch(async () => {
+    if (tok !== renderToken || await tryLive() || tok !== renderToken) return;
+    b.querySelector(".dev-main small").textContent = "Could not load";
+  });
   return b;
 }
 
@@ -1050,6 +1075,18 @@ async function renderDevice(id, tok) {
     if (tok === renderToken) $("#status").innerHTML = `<span class="dot"></span><span>Could not reach RoSeMAN: ${esc(e.message)}</span>`;
   }
   if (tok === renderToken) startLive(id, tok);
+}
+
+/** One reading straight from the device, only if this session's Wi-Fi scan identified it as this
+ * sensor (the same identity rule as startLive). */
+async function liveOnce(id) {
+  if (!canBrowse()) return null;
+  const d = (await scanLocal()).find((x) => x.id === id);
+  if (!d) return null;
+  try {
+    const l = liveData(await deviceGet(d.host, "/data.json"));
+    return l && Object.keys(l.data).length ? { timestamp: now(), data: normalizeData(l.data) } : null;
+  } catch { return null; }
 }
 
 /** The map's latest reading again, with its own status line: when live readings stop. */

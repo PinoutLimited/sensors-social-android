@@ -24,6 +24,7 @@ const URBAN = '{"software_version":"R-URB_2026-11.02-testing+9e205bd", "sensor_i
 test("Insight data.json: CO₂, SCD4x climate as the firmware sends to the map, pressure in Pa", () => {
   const l = liveData(INSIGHT);
   assert.equal(l.software, "R-INS_2026-12-testing+2fa5c09");
+  assert.equal(l.board, "206EF1146164");
   assert.deepEqual(l.data, { co2: 968, temperature: 24.91348, humidity: 40.96832, pressure: 102025 });
 });
 

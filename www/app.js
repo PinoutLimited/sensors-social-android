@@ -1061,32 +1061,36 @@ function paintMap(id) {
   paintReadings(id, rec, f.stale);
 }
 
-/** While this screen is open and the device is on the phone's Wi-Fi, its own /data.json replaces the
- * map's latest reading, every LIVE_EVERY s (it measures no faster). Charts stay on RoSeMAN data.
- * A remembered address that no longer answers is looked up again once; two misses in a row after
- * live readings worked put the map's reading back. */
+/** While this screen is open and the device is on the phone's Wi-Fi, its /data.json replaces the
+ * map's latest reading every LIVE_EVERY s (it measures no faster). Charts stay on RoSeMAN data.
+ * Whose readings these are is checked, not assumed: a host is used only after it reported this
+ * sensor's address in this session (a remembered address may be another device on another network),
+ * and every reading must come from the same board (data.json sensor_id) as the first one. When the
+ * device stops answering twice, or the board changes, the map's reading comes back. */
 async function startLive(id, tok) {
   if (!canBrowse()) return;
-  let host = localOf(id)?.host || loadJSON(LOCAL_KEY, {})[id]?.host;
-  let rescanned = false, live = false, misses = 0;
-  if (!host) { await scanLocal(); host = localOf(id)?.host; rescanned = true; }
+  let host = localOf(id)?.host || null;
+  if (!host) {
+    const remembered = loadJSON(LOCAL_KEY, {})[id]?.host;
+    if (remembered && (await identify(remembered).catch(() => "")) === id) host = remembered;
+    else host = (await scanLocal(!!remembered)).find((d) => d.id === id)?.host || null;
+  }
+  if (!host || tok !== renderToken) return;
+  let board = null, misses = 0;
   const tick = async () => {
-    if (!host || tok !== renderToken) return;
+    if (tok !== renderToken) return;
     let l = null;
     try { l = liveData(await deviceGet(host, "/data.json")); } catch {}
     if (tok !== renderToken) return;
-    if (l && Object.keys(l.data).length) {
-      live = true; misses = 0;
+    const sameBoard = l && (board === null || l.board === board);
+    if (sameBoard && Object.keys(l.data).length) {
+      board ??= l.board;
+      misses = 0;
       paintReadings(id, { timestamp: now(), data: normalizeData(l.data) }, false);
       const t = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
       $("#status").innerHTML = `<span class="dot live"></span><span>Live from the device on your Wi-Fi · ${esc(t)}</span>`;
-    } else if (!live && !rescanned) {
-      rescanned = true;
-      await scanLocal(true);
-      host = localOf(id)?.host;
-      return tick();
-    } else if (!live || ++misses >= 2) {
-      if (live) paintMap(id);
+    } else if (board === null || (l && !sameBoard) || ++misses >= 2) {
+      if (board !== null) paintMap(id);
       return;
     }
     setTimeout(tick, LIVE_EVERY * 1000);

@@ -32,7 +32,7 @@ const LIVE_TYPES = { P1: "pm10", P2: "pm25", co2: "co2", noiseAvg: "noiseavg", n
   temperature: "temperature", humidity: "humidity", pressure: "pressure" };
 const CLIMATE_FIRST = ["SCD4x", "BME680", "BME280", "BMP280"];
 
-/** /data.json body → { software, data: { pm25, co2, … } } with numbers only, or null. */
+/** /data.json body → { software, board (chip id), data: { pm25, co2, … } } with numbers only, or null. */
 function liveData(body) {
   let j = body;
   if (typeof j === "string") { try { j = JSON.parse(j); } catch { return null; } }
@@ -53,7 +53,7 @@ function liveData(body) {
     } else if (key in data) continue;
     data[key] = n;
   }
-  return { software: String(j.software_version || ""), data };
+  return { software: String(j.software_version || ""), board: String(j.sensor_id || ""), data };
 }
 
 /** The sensor address on the device's open /status page, for devices whose /device-info.json sits

@@ -1093,6 +1093,47 @@ async function liveOnce(id) {
   } catch { return null; }
 }
 
+/* History from the device's SD card (Insight firmware with /history). Only the chart's period is
+ * downloaded, one piece (≤ 16 KB) at a time, one request after another: the device's web server
+ * runs in its main loop and the client sets the pace. Day files are kept for the session; today's
+ * file is resumed from where the last download stopped. */
+const dayFiles = new Map(); // "host|folder|day" → { size, text }
+async function dayFile(host, folder, day, tok) {
+  const k = `${host}|${folder}|${day}`;
+  const f = dayFiles.get(k) || { size: 0, text: "" };
+  for (let guard = 0; guard < 200 && tok === renderToken; guard++) {
+    let r;
+    try {
+      r = await deviceGet(host, `/history/raw?sensor=${encodeURIComponent(folder)}&day=${day}&offset=${f.size}`, { timeout: 6000, as: "full" });
+    } catch (e) {
+      if (e.status === 503) { await new Promise((ok) => setTimeout(ok, 2000)); continue; } // card busy: Retry-After 2
+      throw e;
+    }
+    f.text += r.text;
+    f.size += new TextEncoder().encode(r.text).length;
+    const total = Number(r.headers["x-file-size"]);
+    if (!r.text.length || !Number.isFinite(total) || f.size >= total) break;
+  }
+  dayFiles.set(k, f);
+  return f.text;
+}
+/** [[t, value]] of one map key for [start, end] from the device, or null when it has no history. */
+async function deviceHistory(id, key, start, end, tok) {
+  const d = (await scanLocal()).find((x) => x.id === id);
+  if (!d) return null;
+  let index;
+  try { index = await deviceGet(d.host, "/history/index.json", { timeout: 6000 }); } catch { return null; }
+  const src = historySource(index, key);
+  if (!src) return null;
+  const pts = [];
+  for (const day of historyDays(src.days, start, end)) {
+    if (tok !== renderToken) return null;
+    pts.push(...parseHistoryCsv(await dayFile(d.host, src.folder, day, tok), src.field));
+  }
+  const conv = key === "pressure" ? (v) => value(key, pressureToMmHg(v)) : (v) => value(key, v);
+  return pts.filter(([t]) => t >= start && t <= end).map(([t, v]) => [t, conv(v)]).sort((a, b) => a[0] - b[0]);
+}
+
 /** The map's latest reading again, with its own status line: when live readings stop. */
 function paintMap(id) {
   const rec = freshest(id);
@@ -1353,6 +1394,7 @@ async function renderParam(id, key, tok) {
     <span id="badge">${chipHTML(null, "…")}</span>
     <div class="seg" id="seg" role="tablist" aria-label="Period">${Object.keys(PERIODS).map((k) => `<button role="tab" data-p="${k}" aria-selected="${k === period}">${k === "24h" ? "24 h" : k === "7d" ? "7 days" : "30 days"}</button>`).join("")}</div>
     <figure class="card chart-box" style="margin:0"><div class="chart-read" id="read"><span>&nbsp;</span></div><div id="chart"><p class="loading">${period === "24h" ? "Loading…" : `Loading ${period === "7d" ? "7" : "30"} days of readings — a few seconds…`}</p></div></figure>
+    <p class="dev-note" id="devnote"></p>
     <div class="stats" id="stats"></div>
     <div class="legend" id="legend"></div>
     <p class="note">${p.note ? esc(p.note) + " " : ""}${ZONES[key]?.about ? esc(ZONES[key].about) + " " : ""}Raw readings, not corrected for humidity. Ratings follow the sensors.social map.</p>`;
@@ -1364,11 +1406,21 @@ async function renderParam(id, key, tok) {
 
   try {
     await markers().catch(() => null);
-    const r = await rows(id, period);
+    const span = PERIODS[period], end = now();
+    let mapError = null;
+    const r = await rows(id, period).catch((e) => { mapError = e; return []; });
     if (tok !== renderToken) return;
     $("#crumb").textContent = deviceTitle(id);
-    const pts = r.filter((x) => num(x.data[key])).map((x) => [x.timestamp, value(key, x.data[key])]);
-    if (!pts.length) { $("#chart").innerHTML = `<p class="loading">No readings for this period.</p>`; $("#badge").innerHTML = chipHTML(null); return; }
+    const mapPts = r.filter((x) => num(x.data[key])).map((x) => [x.timestamp, value(key, x.data[key])]);
+    // the map's gaps filled from the device's SD card, when it is on this Wi-Fi and keeps history
+    const dev = await deviceHistory(id, key, end - span, end, tok).catch(() => null);
+    if (tok !== renderToken) return;
+    const { points: pts, added } = fillGaps(mapPts, dev || []);
+    if (!pts.length) {
+      if (mapError) throw mapError;
+      $("#chart").innerHTML = `<p class="loading">No readings for this period.</p>`; $("#badge").innerHTML = chipHTML(null); return;
+    }
+    if (added) $("#devnote").textContent = mapPts.length ? `${added} readings in the gaps come from the device’s SD card.` : "All readings come from the device’s SD card: the map has none for this period.";
     await rows(id).catch(() => null); // make sure 24 h is loaded too, so "now" matches the device screen
     if (tok !== renderToken) return;
     const fr = freshest(id);
@@ -1383,7 +1435,6 @@ async function renderParam(id, key, tok) {
       const range = s.max === null ? `above ${conv(lo)}` : lo === null ? `up to ${conv(s.max)}` : `${conv(lo)}–${conv(s.max)}`;
       return `<div><i style="background:${s.color}"></i><span>${esc(s.label)}</span><small>${esc(range)}</small></div>`;
     }).join("");
-    const span = PERIODS[period], end = now();
     const series = bucketize(pts, end - span, span, chartBuckets(span));
     const st = lineStats(series);
     $("#stats").innerHTML = [["Lowest", st.lo], ["Average", st.avg], ["Highest", st.hi]]

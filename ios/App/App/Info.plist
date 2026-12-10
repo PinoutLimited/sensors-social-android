@@ -28,8 +28,19 @@
 	<false/>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_altruist._tcp</string>
+	</array>
 	<key>NSCameraUsageDescription</key>
 	<string>The camera scans the QR code on your sensor to add it.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>To show live readings from your Altruist sensors on the same Wi-Fi.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

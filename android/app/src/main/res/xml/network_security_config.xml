@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Altruist devices serve plain HTTP on the home Wi-Fi (192.168.x.x, *.local). Android cannot scope
+     cleartext to address ranges, so it is allowed here and limited in code: www/local.js deviceGet()
+     refuses anything that is not a private IPv4 address or a .local name. The WebView still blocks
+     mixed content (capacitor.config.json allowMixedContent: false). -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

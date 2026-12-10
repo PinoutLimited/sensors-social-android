@@ -160,12 +160,16 @@ function fmt(key, v) {
   return v.toFixed(PARAMS[key]?.dec ?? 1);
 }
 /** Device type the way the map decides it (resolveSensorType): no owner → DIY; then device_model;
- * then what the sensor measures (CO₂ without PM → Insight); otherwise Urban. */
+ * then, on the phone's Wi-Fi, the model the device advertises; then what the sensor measures
+ * (CO₂ without PM → Insight); otherwise Urban. */
 function typeOf(id) {
   const mk = marker(id);
   if (mk && !String(mk.owner || "").trim()) return "diy";
   const m = String(mk?.device_model || "").toLowerCase();
   if (m === "insight" || m === "urban" || m === "diy" || m === "dual") return m;
+  // no map data: the device itself says what it is in mDNS TXT (device_model)
+  const lm = (localOf(id) || loadJSON(LOCAL_KEY, {})[id])?.model;
+  if (lm === "insight" || lm === "urban") return lm;
   const ks = Object.keys(latestOf(seriesCache.get(id + "|24h")?.rows || [])?.data || {});
   if (ks.includes("co2") && !ks.includes("pm25") && !ks.includes("pm10")) return "insight";
   return "urban";

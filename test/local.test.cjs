@@ -82,3 +82,13 @@ test("device points fill only the map's gaps", () => {
   assert.deepEqual(r.points, [[1000, 1], [1300, 1], [2500, 2], [3000, 2], [5000, 1]]);
   assert.equal(fillGaps([], dev).added, 4);
 });
+
+const { modelFromDevice } = require("../www/local.js");
+
+test("model: default hostname first, then what the device measures, else unknown", () => {
+  assert.equal(modelFromDevice("altruist-insight-6164.local", { pm25: 3 }), "insight");
+  assert.equal(modelFromDevice("altruist-urban-0f3c.local", {}), "urban");
+  assert.equal(modelFromDevice("kitchen.local", liveData(INSIGHT).data), "insight");
+  assert.equal(modelFromDevice("", liveData(URBAN).data), "urban");
+  assert.equal(modelFromDevice("kitchen.local", {}), "");
+});

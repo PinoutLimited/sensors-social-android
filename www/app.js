@@ -854,11 +854,38 @@ function shift100m(lat, lng) {
   const a = Math.random() * 2 * Math.PI, d = 100;
   return [lat + (d * Math.cos(a)) / 111320, lng + (d * Math.sin(a)) / (111320 * Math.cos((lat * Math.PI) / 180))];
 }
+const SENSOR_AP = "192.168.4.1";
+/** The sensor as seen from its own Wi-Fi: { addr, model }, or null when the phone isn't on it. */
+async function sensorOnAP() {
+  let live;
+  try { live = liveData(await deviceGet(SENSOR_AP, "/data.json", { timeout: 2500 })); } catch { return null; }
+  let info = {};
+  try { info = await deviceGet(SENSOR_AP, "/device-info.json", { timeout: 2500 }); } catch {}
+  let addr = String(info?.sensor || "");
+  if (!addr) { try { addr = statusAddress(await deviceGet(SENSOR_AP, "/status", { timeout: 4000, as: "text" })); } catch {} }
+  return { addr, model: modelFromDevice(info?.hostname, live?.data) };
+}
+/** The new sensor on the home Wi-Fi: the pasted IP if it answers, else an mDNS scan for its address
+ * (or the only Altruist that isn't saved yet). { host, id, model } or null. */
+async function findNewSensor(ip, addr) {
+  if (ip) {
+    try {
+      const l = liveData(await deviceGet(ip, "/data.json", { timeout: 3000 }));
+      if (l) return { host: ip, id: addr, model: modelFromDevice("", l.data) };
+    } catch {}
+  }
+  const list = await scanLocal(true);
+  const mine = new Set(saved().map((x) => x.id));
+  const fresh = list.filter((d) => !mine.has(d.id));
+  const hit = (addr && list.find((d) => d.id === addr)) || (!addr && fresh.length === 1 ? fresh[0] : null);
+  return hit ? { host: hit.host, id: hit.id, model: hit.model || "" } : null;
+}
 const steps = (n) => `<div class="steps"><button class="icon-btn plain" id="back" aria-label="Back">${ICON.back}</button>
   <div class="track" role="img" aria-label="Step ${n} of 4">${[1, 2, 3, 4].map((i) => `<span class="${i <= n ? "on" : ""}"></span>`).join("")}</div><small>${n} / 4</small></div>`;
 
-function renderSetup(step) {
+function renderSetup(step, tok) {
   const st = setupState();
+  const here = () => tok === renderToken;
   const go = (n) => nav("#/setup/" + n);
   if (step === 1) {
     app.innerHTML = `${steps(1)}
@@ -871,7 +898,7 @@ function renderSetup(step) {
       <p class="lead">Connect the Altruist to a USB-C charger — any phone charger with 5 V / 1 A or more. In about a minute it starts its own Wi-Fi network.</p>
       <ul class="checks"><li><span>${ICON.tick}</span>Keep your phone close — the next steps happen on it.</li>
         <li><span>${ICON.tick}</span>Your home Wi-Fi needs a 2.4 GHz band — the sensor cannot join 5 GHz.</li></ul>
-      <div class="grow"></div><div class="foot"><button class="btn" id="next">It’s plugged in</button></div>`;
+      <div class="grow"></div><div class="foot sticky"><button class="btn" id="next">It’s plugged in</button></div>`;
     $("#back").onclick = () => back("#/add");
     $("#next").onclick = () => go(2);
   } else if (step === 2) {
@@ -884,7 +911,9 @@ function renderSetup(step) {
       </div>
       <div class="hint">${ICON.info}<span>Your phone may warn that this network has no internet. That’s expected — stay connected.</span></div>
       <div class="grow"></div>
-      <div class="foot"><button class="btn" id="wifi">Open Wi-Fi settings</button><button class="btn secondary" id="next">I’m connected</button></div>`;
+      <p class="msg" id="msg"></p>
+      <div class="foot sticky"><button class="btn" id="wifi">Open Wi-Fi settings</button><button class="btn secondary" id="next">I’m connected</button>
+        <button class="btn secondary" id="done-ap">Already set up on the sensor’s page</button></div>`;
     $("#back").onclick = () => back("#/setup/1");
     $("#cp").onclick = (e) => copy("123456789", e.currentTarget);
     // iOS has no public link to its Wi-Fi screen: the user opens Settings → Wi-Fi themselves.
@@ -894,10 +923,21 @@ function renderSetup(step) {
       if (A?.openWifiSettings) await A.openWifiSettings().catch(() => {});
     };
     $("#next").onclick = () => go(3);
+    $("#done-ap").onclick = () => go(4);
+    // No event says "the phone joined Altruist-…": ask the sensor's address until it answers, on this
+    // screen only. Coming back from Wi-Fi settings redraws the screen and checks at once.
+    const watch = async () => {
+      if (!here()) return;
+      const ap = await sensorOnAP();
+      if (!here()) return;
+      if (ap) { setSetup({ addr: ap.addr || st.addr || "", model: ap.model || st.model || "" }); go(3); return; }
+      setTimeout(watch, 3000);
+    };
+    watch();
   } else if (step === 3) {
     app.innerHTML = `${steps(3)}
       <h1>Connect it to your Wi-Fi</h1>
-      <p class="lead">The sensor’s setup page opens by itself. If it doesn’t, open <b style="color:var(--text)">192.168.4.1</b> in a browser.</p>
+      <p class="lead">The sensor’s setup page opens by itself. If it doesn’t, open <b style="color:var(--text)">192.168.4.1</b> in a browser. Already saved your Wi-Fi there? Just tap Continue.</p>
       <ol class="nums">
         <li><span>1</span><div>In <b>WiFi credentials</b>, pick your home network and type its password.</div></li>
         <li><span>2</span><div>Leave the sensor checkboxes as they are.</div></li>
@@ -909,20 +949,18 @@ function renderSetup(step) {
         <div class="parsed" id="parsed"></div>
       </div>
       <div class="grow"></div>
-      <div class="foot"><button class="btn" id="next">Continue</button>
-        <button class="btn secondary" id="skip">Skip — I’ll add it later</button></div>`;
+      <div class="foot sticky"><button class="btn" id="next">Continue</button>
+</div>`;
     const show = () => {
       const q = parseConnected($("#conn").value);
+      if (!q.addr && st.addr) q.addr = st.addr;
       $("#parsed").innerHTML = `<div><span>IP address</span><span>${q.ip ? esc(q.ip) : "—"}</span></div><div><span>Robonomics address</span><span>${q.addr ? esc(sensorName(q.addr) + " · " + short(q.addr)) : "—"}</span></div>`;
-      const ok = !!(q.ip || q.addr);
-      $("#next").disabled = !ok; $("#next").style.opacity = ok ? "" : ".5";
       setSetup({ connected: $("#conn").value });
     };
     $("#conn").oninput = show;
     show();
     $("#back").onclick = () => back("#/setup/2");
     $("#next").onclick = () => go(4);
-    $("#skip").onclick = () => go(4);
   } else if (step === 4) {
     const p = parseConnected(st.connected || "");
     app.innerHTML = `${steps(4)}
@@ -942,7 +980,7 @@ function renderSetup(step) {
       <p class="note">On the sensor page go to <b style="color:var(--text)">Map → GPS &amp; Sensors</b>, paste the coordinates and tap <b style="color:var(--text)">Save configuration and restart</b>.</p>
       <p class="msg" id="msg"></p>
       <div class="grow"></div>
-      <div class="foot"><button class="btn" id="open">${p.ip ? "Open the sensor page" : "Paste the CONNECTED info first"}</button>
+      <div class="foot sticky"><button class="btn" id="open">Open the sensor page</button>
         <button class="btn secondary" id="next">I saved it</button></div>`;
     $("#back").onclick = () => back("#/setup/3");
     $("#coords").oninput = (e) => setSetup({ coords: e.target.value });
@@ -959,10 +997,27 @@ function renderSetup(step) {
         setMsg("Filled in. Copy it and paste on the sensor page.", "ok");
       }, (err) => setMsg("Could not get the location: " + err.message, "err"), { enableHighAccuracy: true, timeout: 20000 });
     };
-    $("#open").onclick = () => {
-      if (!p.ip) { back("#/setup/3"); return; }
+    // The phone drops the sensor's Wi-Fi and rejoins home only after the sensor restarts: open the page
+    // once the sensor answers there, not before (a dead page here reads as a broken setup).
+    let looking = false;
+    $("#open").onclick = async () => {
+      if (looking) return;
       if ($("#coords").value) copy($("#coords").value);
-      location.href = `http://${p.ip}/`; // not an allowed host: Capacitor hands it to the system browser
+      looking = true; $("#open").textContent = "Looking for the sensor…";
+      const until = now() + 120;
+      let hit = null;
+      while (here() && now() < until) {
+        if (await sensorOnAP()) setMsg("Your phone is still on the sensor’s Wi-Fi. Switch it back to your home Wi-Fi.");
+        else if ((hit = await findNewSensor(p.ip, p.addr || st.addr))) break;
+        else setMsg("Waiting for your phone to rejoin home Wi-Fi and for the sensor to restart — about a minute.");
+        await new Promise((r) => setTimeout(r, 4000));
+      }
+      if (!here()) return;
+      looking = false; $("#open").textContent = "Open the sensor page";
+      if (!hit) { setMsg("Couldn’t find the sensor on this Wi-Fi. Check that it shows CONNECTED, then try again.", "err"); return; }
+      setSetup({ host: hit.host, addr: hit.id || st.addr || "", model: hit.model || st.model || "" });
+      setMsg("");
+      location.href = `http://${hit.host}/`; // not an allowed host: Capacitor hands it to the system browser
     };
     $("#next").onclick = () => go(5);
   } else {
@@ -975,13 +1030,13 @@ function renderSetup(step) {
       <p class="lead center">The sensor shows up on sensors.social within a few minutes. Thank you for measuring the air for your neighbours.</p>
       <div class="card" style="margin-top:20px">
         <label class="lbl" for="robo">Robonomics address from the CONNECTED page</label>
-        <div class="field"><input id="robo" value="${esc(p.addr)}" placeholder="4…" spellcheck="false" autocapitalize="off"></div>
+        <div class="field"><input id="robo" value="${esc(p.addr || st.addr || "")}" placeholder="4…" spellcheck="false" autocapitalize="off"></div>
         <p class="msg" id="msg"></p>
       </div>
       <div class="card row-set"><div><b>Alerts</b><small>Unhealthy air, or the sensor goes quiet</small></div>
         <label class="switch"><input type="checkbox" id="al" checked aria-label="Alerts"><span></span></label></div>
       <div class="grow"></div>
-      <div class="foot"><button class="btn" id="add">Add to my sensors</button></div>`;
+      <div class="foot sticky"><button class="btn" id="add">Add to my sensors</button></div>`;
     const check = async () => {
       const id = $("#robo").value.trim();
       if (!SS58.test(id)) { setMsg(""); return; }
@@ -997,6 +1052,8 @@ function renderSetup(step) {
       const all = saved();
       if (!all.some((x) => x.id === id)) { all.unshift({ id, kind: "sensor", label: "" }); saveJSON(SAVED_KEY, all); }
       if ($("#al").checked) await setAlert(id, true);
+      // the map knows the model only after the first reading: keep what the device told us
+      if (st.model && !loadJSON(LOCAL_KEY, {})[id]) rememberLocal({ id, host: st.host || "", name: "", model: st.model });
       saveJSON(SETUP_KEY, {});
       history.replaceState({ d: 0 }, "", "#/");
       nav("#/s/" + encodeURIComponent(id));

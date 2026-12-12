@@ -80,6 +80,19 @@ async function deviceGet(host, path, { timeout = 4000, as = "json" } = {}) {
   return typeof r.data === "string" ? JSON.parse(r.data) : r.data;
 }
 
+/** Insight or Urban, from what the device says about itself: the default hostname carries the model
+ * (altruist-insight-6164.local); a renamed one doesn't, then CO₂ without PM means Insight and PM means
+ * Urban. "" when neither tells (a fresh device before its first measurement). */
+function modelFromDevice(hostname, data) {
+  const h = String(hostname || "").toLowerCase();
+  if (h.includes("insight")) return "insight";
+  if (h.includes("urban")) return "urban";
+  const ks = Object.keys(data || {});
+  if (ks.includes("pm25") || ks.includes("pm10")) return "urban";
+  if (ks.includes("co2")) return "insight";
+  return "";
+}
+
 /* ---------- history from an Insight's SD card (firmware: docs/local-history-api.md) ---------- */
 /* Which folder and CSV column hold a map key, best first. Pressure is in Pa there, as in data.json. */
 const HISTORY_SOURCES = {
@@ -141,4 +154,4 @@ function fillGaps(mapPts, devPts, gap = 900) {
   return { points: [...mapPts, ...added].sort((a, b) => a[0] - b[0]), added: added.length };
 }
 
-if (typeof module !== "undefined") module.exports = { isLocalHost, localHostOf, liveData, statusAddress, historySource, historyDays, parseHistoryCsv, fillGaps };
+if (typeof module !== "undefined") module.exports = { isLocalHost, localHostOf, liveData, statusAddress, modelFromDevice, historySource, historyDays, parseHistoryCsv, fillGaps };
